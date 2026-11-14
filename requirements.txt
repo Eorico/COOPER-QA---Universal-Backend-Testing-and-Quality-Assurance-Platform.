@@ -1,0 +1,23 @@
+# COOPER QA - Python 3.12+
+# Required
+PyQt5>=5.15
+httpx>=0.27
+
+# Recommended (each one enables extra checks; COOPER QA runs without them and reports what was skipped)
+PyYAML>=6.0          # YAML syntax validation, OpenAPI documents in YAML
+psutil>=5.9          # CPU / memory monitoring during performance tests (local targets)
+bandit>=1.7          # additional Python security linting
+
+# Optional database drivers for the live, read-only connection test (SQLite needs none)
+# psycopg2-binary    # PostgreSQL
+# pymysql            # MySQL / MariaDB
+# pymongo            # MongoDB
+# pymssql            # SQL Server
+# redis              # Redis
+
+# Optional external tools (installed separately, detected automatically)
+# Docker Desktop     - required to execute a project's unit tests (always isolated in a container)
+# Git                - repository import
+# Node.js / PHP      - parser-only syntax checks for JavaScript / PHP
+# Semgrep            - extra static analysis
+# OWASP ZAP image    - docker pull ghcr.io/zaproxy/zaproxy:stable (opt-in baseline scan)

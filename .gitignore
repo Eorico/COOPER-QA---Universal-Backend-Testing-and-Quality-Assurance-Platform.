@@ -1,0 +1,41 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# PyInstaller build output
+build/
+dist/
+*.spec
+
+# Test and tool caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Exported COOPER QA reports (saved wherever you choose; keep them out of the repo)
+COOPER_QA_*.pdf
+COOPER_QA_*.html
+COOPER_QA_*.json
+
+# Secrets and local settings
+.env
+.env.*
+!.env.example
+
+# Editors and tools
+.vscode/
+.idea/
+.claude/
+
+# OS files
+Thumbs.db
+Desktop.ini
+.DS_Store
