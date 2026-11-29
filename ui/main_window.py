@@ -5,7 +5,7 @@ from typing import Optional
 
 from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QIcon, QPixmap
-from PyQt5.QtWidgets import (QButtonGroup, QFrame, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton,
+from PyQt5.QtWidgets import (QButtonGroup, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton,
                              QStackedWidget, QVBoxLayout, QWidget)
 
 from core.execution_manager import ExecutionManager
@@ -17,12 +17,12 @@ from ui.results_dashboard import ResultsDashboardPage
 from ui.testing_configuration import TestingConfigurationPage
 from ui.testing_progress import TestingProgressPage
 from ui.theme import asset
-from ui.widgets import CatSprite, label
+from ui.mascot import CatMascot
+from ui.widgets import label
 from ui.workers import AssessmentWorker, EnvironmentWorker, ProjectLoadWorker
 from utils.cleanup import CleanupRegistry
 
 SECURITY_ENGINES = {"vulnerability", "security", "penetration", "authentication"}
-IDLE_MS, BUSY_MS = 160, 85
 MOOD_IDLE = "Cooper is keeping watch."
 NAV_TIPS = {
     "dashboard": "Start here: session summary and the three steps.",
@@ -118,13 +118,8 @@ class MainWindow(QMainWindow):
             layout.addWidget(btn)
         layout.addStretch(1)
 
-        stage = QFrame()
-        stage.setObjectName("catStage")
-        stage_layout = QVBoxLayout(stage)
-        stage_layout.setContentsMargins(4, 10, 4, 16)
-        self.cat = CatSprite(asset("cat_sprite.png"), frames=8, interval_ms=IDLE_MS)
-        stage_layout.addWidget(self.cat)
-        layout.addWidget(stage)
+        self.cat = CatMascot()
+        layout.addWidget(self.cat)
         self.cat_says = label(MOOD_IDLE, "catSays", wrap=True)
         self.cat_says.setAlignment(Qt.AlignHCenter)
         self.cat_says.setMinimumHeight(38)
@@ -134,10 +129,10 @@ class MainWindow(QMainWindow):
         layout.addWidget(note)
         return side
 
-    def set_mood(self, text: str, busy: bool = False) -> None:
-        """What Cooper is up to: a plain-language status line under the sidebar animation."""
+    def set_mood(self, text: str, state: str = "idle") -> None:
+        """What Cooper is up to: a plain-language line under the mascot, plus his pose (idle/busy/happy/sad)."""
         self.cat_says.setText(text)
-        self.cat.set_speed(BUSY_MS if busy else IDLE_MS)
+        self.cat.set_state(state)
 
     def go(self, key: str) -> None:
         page = self.pages[key]
@@ -162,7 +157,7 @@ class MainWindow(QMainWindow):
         self.load_worker.failed.connect(self._project_failed)
         self.load_worker.start()
         page.set_busy(True, "Preparing...")
-        self.set_mood("Cooper is sniffing through your project...", busy=True)
+        self.set_mood("Cooper is sniffing through your project...", state="busy")
         page.refresh()
 
     def _project_loaded(self, info: ProjectInfo, adapter) -> None:
@@ -172,13 +167,13 @@ class MainWindow(QMainWindow):
         page.refresh()
         self.pages["progress"].reset()
         self.statusBar().showMessage(f"Project loaded: {info.name} ({info.framework})", 6000)
-        self.set_mood(f"Cooper recognises {info.framework}. Ready to test!")
+        self.set_mood(f"Cooper recognises {info.framework}. Ready to test!", state="happy")
 
     def _project_failed(self, message: str) -> None:
         page: ProjectSelectionPage = self.pages["project"]
         page.set_busy(False, "")
         page.refresh()
-        self.set_mood("Cooper could not open that project.")
+        self.set_mood("Cooper could not open that project.", state="sad")
         QMessageBox.critical(self, "Project could not be loaded", message[:1500])
 
     # ------------------------------------------------------------------ assessment
@@ -199,13 +194,13 @@ class MainWindow(QMainWindow):
         w.start()
         self.go("progress")
         self.statusBar().showMessage("Assessment running...")
-        self.set_mood("Cooper is hunting for bugs...", busy=True)
+        self.set_mood("Cooper is hunting for bugs...", state="busy")
 
     def cancel_assessment(self) -> None:
         if self.run_worker and self.run_worker.isRunning():
             self.run_worker.cancel()
             self.statusBar().showMessage("Cancelling: stopping subprocesses and containers...")
-            self.set_mood("Cooper is stopping the tests...", busy=True)
+            self.set_mood("Cooper is stopping the tests...", state="busy")
 
     def _assessment_done(self, assessment: Assessment) -> None:
         self.assessment = assessment
@@ -223,16 +218,16 @@ class MainWindow(QMainWindow):
         if assessment.cancelled:
             self.set_mood("Stopped. Partial results are ready.")
         elif found:
-            self.set_mood(f"Done! Cooper found {found} thing{'s' if found != 1 else ''} to look at.")
+            self.set_mood(f"Done! Cooper found {found} thing{'s' if found != 1 else ''} to look at.", state="happy")
         else:
-            self.set_mood("Purr-fect. Cooper found nothing to fix.")
+            self.set_mood("Purr-fect. Cooper found nothing to fix.", state="happy")
         if not assessment.cancelled:
             self.go("results")
 
     def _assessment_failed(self, message: str) -> None:
         self.pages["progress"].finish(False, message)
         self.statusBar().showMessage("Assessment failed.", 8000)
-        self.set_mood("Something went wrong. Check the activity log.")
+        self.set_mood("Something went wrong. Check the activity log.", state="sad")
         QMessageBox.critical(self, "Assessment failed", message[:1500])
 
     # ------------------------------------------------------------------ cleanup

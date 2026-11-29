@@ -76,9 +76,6 @@ QWidget#sidebar QLabel {{ color: #f4f4f4; background: transparent; }}
 QWidget#sidebar QLabel#brand {{ font-size: 16pt; font-weight: 800; letter-spacing: 1px; color: {YELLOW}; }}
 QWidget#sidebar QLabel#tagline {{ color: #d9d2b8; font-size: 9pt; }}
 QWidget#sidebar QLabel#catSays {{ color: {YELLOW_LIGHT}; font-size: 9.5pt; font-weight: 600; }}
-QFrame#catStage {{ background: {_v("0 #fffdf2", "0.7 #fff0b0", "0.71 #d9a400", "0.78 #f6c21a", "1 #b98900")};
-                  border: 2px solid #000000; border-top: 3px solid #000000; border-radius: 12px; }}
-QFrame#catStage QLabel {{ background: transparent; }}
 
 QLabel#muted {{ color: {MUTED}; font-size: 9pt; }}
 QLabel#pageTitle {{ font-size: 18pt; font-weight: 700; }}

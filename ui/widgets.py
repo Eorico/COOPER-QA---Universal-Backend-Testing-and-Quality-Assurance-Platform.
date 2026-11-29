@@ -1,8 +1,8 @@
 """Small reusable widgets."""
 from __future__ import annotations
 
-from PyQt5.QtCore import QPointF, QRectF, Qt, QTimer
-from PyQt5.QtGui import QColor, QFont, QLinearGradient, QPainter, QPen, QPixmap, QRadialGradient
+from PyQt5.QtCore import QPointF, QRectF, Qt
+from PyQt5.QtGui import QColor, QFont, QLinearGradient, QPainter, QPen, QRadialGradient
 from PyQt5.QtWidgets import (QFrame, QGraphicsDropShadowEffect, QHBoxLayout, QLabel, QScrollArea, QTableWidgetItem,
                              QVBoxLayout, QWidget)
 
@@ -151,34 +151,6 @@ class ScoreRing(QWidget):
             p.setFont(QFont("Segoe UI", max(7, w // 17)))
             p.drawText(arc.adjusted(0, w // 4, 0, 0), Qt.AlignCenter, self.caption)
         p.end()
-
-
-class CatSprite(QLabel):
-    """Cooper: loops the frames of a horizontal sprite strip forever."""
-
-    def __init__(self, strip_path: str, frames: int = 8, interval_ms: int = 150) -> None:
-        super().__init__()
-        self.setAlignment(Qt.AlignHCenter | Qt.AlignBottom)
-        sheet = QPixmap(strip_path)
-        self.frames = []
-        if not sheet.isNull():
-            width = sheet.width() // frames
-            self.frames = [sheet.copy(i * width, 0, width, sheet.height()) for i in range(frames)]
-            self.setMinimumHeight(sheet.height())
-        self.index = 0
-        self.timer = QTimer(self)
-        self.timer.timeout.connect(self._advance)
-        if self.frames:
-            self.setPixmap(self.frames[0])
-            self.timer.start(interval_ms)
-
-    def _advance(self) -> None:
-        self.index = (self.index + 1) % len(self.frames)
-        self.setPixmap(self.frames[self.index])
-
-    def set_speed(self, interval_ms: int) -> None:
-        if self.frames:
-            self.timer.setInterval(interval_ms)
 
 
 def banner(text: str, warn: bool = False) -> QFrame:
