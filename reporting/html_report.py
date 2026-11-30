@@ -15,7 +15,7 @@ STATUS_COLOR = {Status.PASSED: "#1a7f4b", Status.FAILED: "#c62f3b", Status.WARNI
                 Status.NOT_TESTED: "#6b7280", Status.INCONCLUSIVE: "#5b5fc7"}
 SEVERITY_COLOR = {Severity.CRITICAL: "#8f1239", Severity.HIGH: "#c62f3b", Severity.MEDIUM: "#b26a00",
                   Severity.LOW: "#2563a8", Severity.INFO: "#6b7280"}
-TH = 'style="background-color:#eef1f6; color:#1f2937; font-weight:bold; text-align:left;"'
+TH = 'style="background-color:#121212; color:#ffc91f; font-weight:bold; text-align:left;"'
 
 
 def _pill(text: str, color: str) -> str:
@@ -32,11 +32,19 @@ def _score_color(score) -> str:
     return "#1a7f4b" if score >= 80 else "#b26a00" if score >= 60 else "#c62f3b"
 
 
+def _section(w, number: int, title: str) -> None:
+    """Section heading with a yellow marker; the anchor lets the in-app viewer jump to it."""
+    w(f'<a name="s{number}"></a><br><table width="100%" cellspacing="0" cellpadding="0"><tr>'
+      f'<td width="7" style="background-color:#ffc91f;">&nbsp;</td>'
+      f'<td style="padding-left:10px;"><span style="font-size:14pt; font-weight:bold; color:#121212;">{escape(title)}</span>'
+      f'</td></tr></table><br>')
+
+
 def _table(headers: list[str], rows: list[list[str]], widths: list[str] | None = None) -> str:
     head = "".join(f'<th {TH}{f" width=\"{widths[i]}\"" if widths else ""}>{h}</th>' for i, h in enumerate(headers))
     body = "".join("<tr>" + "".join(f'<td style="vertical-align:top;">{c}</td>' for c in row) + "</tr>" for row in rows)
     return (f'<table width="100%" cellspacing="0" cellpadding="6" border="1" '
-            f'style="border-collapse:collapse; border-color:#d5dae3;"><tr>{head}</tr>{body}</table>')
+            f'style="border-collapse:collapse; border-color:#ddd6bf;"><tr>{head}</tr>{body}</table>')
 
 
 def render_html(a: Assessment, max_passed_tests: int = 60) -> str:
@@ -45,21 +53,27 @@ def render_html(a: Assessment, max_passed_tests: int = 60) -> str:
     duration = f"{(a.finished - a.started).total_seconds():.0f}s" if a.finished else "-"
     w('<html><head><meta charset="utf-8"><title>COOPER QA Report</title></head>'
       '<body style="font-family:Segoe UI, Arial, sans-serif; font-size:10pt; color:#1f2937; background-color:#ffffff;">')
-    w('<h1 style="color:#16325c; margin-bottom:0;">COOPER QA &mdash; Quality Assessment Report</h1>')
-    w('<p style="color:#6b7280; margin-top:2px;">Universal Backend Testing and Quality Assurance Platform</p>')
+    w('<table width="100%" cellspacing="0" cellpadding="14" style="background-color:#121212;"><tr><td>'
+      '<span style="font-size:20pt; font-weight:bold; color:#ffc91f;">COOPER QA</span>'
+      '<span style="font-size:12pt; color:#ffffff;"> &nbsp;Quality Assessment Report</span><br>'
+      '<span style="color:#d9d2b8;">Universal Backend Testing and Quality Assurance Platform</span></td>'
+      f'<td align="right" style="color:#d9d2b8;">{escape(a.project_name)}<br>{a.started:%d %b %Y, %H:%M}</td></tr></table>')
+    w('<table width="100%" cellspacing="0" cellpadding="0"><tr><td style="background-color:#ffc91f;" height="5"></td></tr></table>')
     if a.cancelled:
         w('<p style="color:#c62f3b;"><b>This assessment was cancelled before it finished; results are partial.</b></p>')
 
-    w("<h2>Project</h2>")
+    _section(w, 1, "Project")
     info = [["Project", escape(a.project_name)], ["Source", escape(a.project_origin)],
             ["Framework", escape(f"{a.framework} ({a.language})")], ["Target URL", escape(a.target_url or "not provided")],
             ["Assessed", f"{a.started:%Y-%m-%d %H:%M} (duration {duration})"]]
     info += [[escape(k), escape(str(v))] for k, v in a.project_stats.items()]
     w(_table(["Property", "Value"], info, ["28%", "72%"]))
 
-    w("<h2>Overall result</h2>")
-    w(f'<p><span style="font-size:26pt; font-weight:bold; color:{_score_color(a.overall_score)};">'
-      f'{_score(a.overall_score)}</span> <span style="font-size:12pt;">/ 100 &nbsp; Grade {grade(a.overall_score)}</span></p>')
+    _section(w, 2, "Overall result")
+    w('<table cellspacing="0" cellpadding="12" style="background-color:#fff8d6; border-color:#e9a800;" border="1"><tr><td>'
+      f'<span style="font-size:30pt; font-weight:bold; color:{_score_color(a.overall_score)};">{_score(a.overall_score)}</span>'
+      f'<span style="font-size:12pt; color:#5c574b;"> / 100</span></td><td style="font-size:14pt; font-weight:bold;">'
+      f'Grade {grade(a.overall_score)}</td></tr></table><br>')
     rows = []
     for c in CATEGORIES:
         status = a.category_status.get(c, Status.NOT_TESTED)
@@ -69,7 +83,7 @@ def render_html(a: Assessment, max_passed_tests: int = 60) -> str:
     w(_table(["Category", "Result", "Score", "Grade"], rows, ["46%", "24%", "15%", "15%"]))
 
     sev, tests = a.severity_counts(), a.test_counts()
-    w("<h2>Summary</h2>")
+    _section(w, 3, "Summary")
     w(_table(["Findings by severity", "Count"], [[_pill(s.value, SEVERITY_COLOR[s]), str(sev[s])] for s in SEVERITY_ORDER],
              ["70%", "30%"]))
     w("<br>")
@@ -78,21 +92,21 @@ def render_html(a: Assessment, max_passed_tests: int = 60) -> str:
     findings = a.all_findings()
     serious = [(r, f) for r, f in findings if f.severity in (Severity.CRITICAL, Severity.HIGH)]
     if serious:
-        w("<h2>Vulnerabilities and high-priority findings</h2>")
+        _section(w, 4, "Vulnerabilities and high-priority findings")
         w(_table(["Severity", "Module", "Finding", "Location"],
                  [[_pill(f.severity.value, SEVERITY_COLOR[f.severity]), escape(r.name), escape(f.title), escape(f.location)]
                   for r, f in serious[:80]], ["12%", "22%", "42%", "24%"]))
 
     failed = [(r, t) for r in a.results for t in r.tests if t.status == Status.FAILED]
     if failed:
-        w("<h2>Failed checks</h2>")
+        _section(w, 5, "Failed checks")
         w(_table(["Module", "Check", "Detail"], [[escape(r.name), escape(t.name), escape(t.detail[:300])] for r, t in failed[:120]],
                  ["24%", "36%", "40%"]))
 
-    w("<h2>Module details</h2>")
+    _section(w, 6, "Module details")
     for r in a.results:
         status = r.status or Status.INCONCLUSIVE
-        w(f'<h3 style="color:#16325c;">{escape(r.name)} &nbsp; {_pill(status.value, STATUS_COLOR[status])}'
+        w(f'<h3 style="color:#121212;">{escape(r.name)} &nbsp; {_pill(status.value, STATUS_COLOR[status])}'
           f' &nbsp; <span style="color:#6b7280; font-weight:normal;">score {_score(r.score)} &middot; {r.duration_s}s</span></h3>')
         if r.summary:
             w(f"<p>{escape(r.summary)}</p>")
@@ -127,10 +141,12 @@ def render_html(a: Assessment, max_passed_tests: int = 60) -> str:
             seen.add(f.recommendation)
             recs.append([_pill(f.severity.value, SEVERITY_COLOR[f.severity]), escape(f.title), escape(f.recommendation)])
     if recs:
-        w("<h2>Recommendations</h2>")
+        _section(w, 7, "Recommendations")
         w(_table(["Priority", "Issue", "Recommendation"], recs[:40], ["12%", "38%", "50%"]))
 
-    w("<h2>Testing limitations</h2><ul>")
+    
+    _section(w, 8, "Testing limitations")
+    w("<ul>")
     for text in GLOBAL_LIMITATIONS:
         w(f"<li>{escape(text)}</li>")
     for r in a.results:

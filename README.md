@@ -28,6 +28,18 @@ Python 3.12 or newer. Docker Desktop is optional but needed to execute a project
 4. **Results Dashboard** — scores per category, findings by severity with explanations and suggested fixes.
 5. **Report Viewer** — preview, then export PDF, HTML or JSON to a location you choose.
 
+Two extra views help explain what is happening:
+
+- **Testing Flow** — an animated map of how a project travels through intake, the isolated workspace,
+  the scanner and framework adapter into the orchestrator, out to every testing module and back through
+  scoring, results, report and cleanup. Modules light up live during an assessment.
+- **Cat Workshop** — an isometric office with one cat worker per testing module (2D sprite animation).
+  Each cat follows its module live: napping when not selected, typing while it runs, cheering on a pass.
+  "Play demo" animates a pretend run without testing anything.
+
+Light and dark mode: the app starts in the mode Windows uses and can be switched from the sidebar.
+The choice is not saved.
+
 ## Supported frameworks
 
 Spring Boot, FastAPI, Django, ASP.NET Core, Laravel, Express.js, NestJS, plus a generic adapter for
@@ -78,4 +90,9 @@ adapters/          one adapter per framework + shared manifest parsers
 engines/           ten independent testing engines
 reporting/         JSON, HTML and PDF reports
 utils/             temporary storage, cleanup, validation, secret handling
+tools/             make_icons.py regenerates the logo and app icon from Cooper's in-code artwork
 ```
+
+The mascot, logo, icons and cat-worker sprites are all drawn in code (`ui/mascot.py`, `ui/icons.py`,
+`ui/sprites.py`). After changing Cooper's artwork, run `python tools/make_icons.py` to refresh
+`assets/logo.png`, `assets/icon.png` and `assets/icon.ico`.

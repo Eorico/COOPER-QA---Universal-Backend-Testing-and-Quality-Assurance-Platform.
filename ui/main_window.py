@@ -3,23 +3,26 @@ from __future__ import annotations
 
 from typing import Optional
 
-from PyQt5.QtCore import Qt
-from PyQt5.QtGui import QIcon, QPixmap
-from PyQt5.QtWidgets import (QButtonGroup, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton,
+from PyQt5.QtCore import QSize, Qt
+from PyQt5.QtGui import QIcon
+from PyQt5.QtWidgets import (QApplication, QButtonGroup, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton,
                              QStackedWidget, QVBoxLayout, QWidget)
 
 from core.execution_manager import ExecutionManager
 from core.models import Assessment, ProjectInfo, RunConfig, Status
+from ui import icons, theme
 from ui.dashboard import DashboardPage
+from ui.flow_graph import FlowGraphPage
 from ui.project_selection import ProjectSelectionPage
 from ui.report_viewer import ReportViewerPage
 from ui.results_dashboard import ResultsDashboardPage
 from ui.testing_configuration import TestingConfigurationPage
 from ui.testing_progress import TestingProgressPage
 from ui.theme import asset
-from ui.mascot import CatMascot
+from ui.mascot import CatMascot, logo_pixmap
 from ui.widgets import label
 from ui.workers import AssessmentWorker, EnvironmentWorker, ProjectLoadWorker
+from ui.workshop import WorkshopPage
 from utils.cleanup import CleanupRegistry
 
 SECURITY_ENGINES = {"vulnerability", "security", "penetration", "authentication"}
@@ -31,9 +34,16 @@ NAV_TIPS = {
     "progress": "Step 3: watch the tests run. You can cancel safely.",
     "results": "Step 4: scores, findings and how to fix them.",
     "report": "Step 5: preview the report and save it where you want.",
+    "flow": "How the testing modules work together to check your backend.",
+    "workshop": "Cooper's workshop: one cat worker per testing module, live while tests run.",
 }
 NAV = [("dashboard", "Dashboard"), ("project", "Project Selection"), ("config", "Testing Configuration"),
-       ("progress", "Testing Progress"), ("results", "Results Dashboard"), ("report", "Report Viewer")]
+       ("progress", "Testing Progress"), ("results", "Results Dashboard"), ("report", "Report Viewer"),
+       ("flow", "Testing Flow"), ("workshop", "Cat Workshop")]
+NAV_ICONS = {"dashboard": "dashboard", "project": "folder", "config": "sliders", "progress": "pulse",
+             "results": "chart", "report": "document", "flow": "flow", "workshop": "cat"}
+EXPLORE = ("flow", "workshop")
+LIVE_PAGES = ("progress", "flow", "workshop")
 
 
 class MainWindow(QMainWindow):
@@ -41,8 +51,8 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle("COOPER QA - Universal Backend Testing and Quality Assurance Platform")
         self.setWindowIcon(QIcon(asset("icon.ico")))
-        self.resize(1360, 880)
-        self.setMinimumSize(1080, 700)
+        self.resize(1380, 900)
+        self.setMinimumSize(1100, 720)
 
         # Session state: memory only, gone when the window closes.
         self.exec = ExecutionManager()
@@ -68,6 +78,7 @@ class MainWindow(QMainWindow):
             "dashboard": DashboardPage(self), "project": ProjectSelectionPage(self),
             "config": TestingConfigurationPage(self), "progress": TestingProgressPage(self),
             "results": ResultsDashboardPage(self), "report": ReportViewerPage(self),
+            "flow": FlowGraphPage(self), "workshop": WorkshopPage(self),
         }
         for key, _ in NAV:
             self.stack.addWidget(self.pages[key])
@@ -92,7 +103,7 @@ class MainWindow(QMainWindow):
         brand = QHBoxLayout()
         brand.setSpacing(10)
         logo = QLabel()
-        logo.setPixmap(QPixmap(asset("logo.png")).scaled(54, 54, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        logo.setPixmap(logo_pixmap(54))
         logo.setToolTip("Cooper, the cat this app is named after")
         brand.addWidget(logo)
         names = QVBoxLayout()
@@ -101,15 +112,19 @@ class MainWindow(QMainWindow):
         names.addWidget(label("Cooper Quality Assurance", "tagline"))
         brand.addLayout(names, 1)
         layout.addLayout(brand)
-        layout.addSpacing(18)
+        layout.addSpacing(14)
 
         self.nav_group = QButtonGroup(self)
         self.nav_group.setExclusive(True)
         self.nav_buttons: dict[str, QPushButton] = {}
         for number, (key, text) in enumerate(NAV):
-            btn = QPushButton(text if key == "dashboard" else f"{number}.  {text}")
+            if key == EXPLORE[0]:
+                layout.addWidget(label("EXPLORE", "navSection"))
+            btn = QPushButton(text if key == "dashboard" or key in EXPLORE else f"{number}.  {text}")
             btn.setObjectName("nav")
             btn.setCheckable(True)
+            btn.setIcon(icons.icon(NAV_ICONS[key], "#d6d0bd", "#000000"))
+            btn.setIconSize(QSize(18, 18))
             btn.setCursor(Qt.PointingHandCursor)
             btn.setToolTip(NAV_TIPS[key])
             btn.clicked.connect(lambda _=False, k=key: self.go(k))
@@ -124,10 +139,50 @@ class MainWindow(QMainWindow):
         self.cat_says.setAlignment(Qt.AlignHCenter)
         self.cat_says.setMinimumHeight(38)
         layout.addWidget(self.cat_says)
+        switch = QHBoxLayout()
+        switch.setSpacing(0)
+        self.mode_buttons = {}
+        mode_group = QButtonGroup(self)
+        for mode, text, icon_name, name in (("light", "Light", "sun", "segL"), ("dark", "Dark", "moon", "segR")):
+            btn = QPushButton(text)
+            btn.setObjectName(name)
+            btn.setCheckable(True)
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.setIcon(icons.icon(icon_name, "#d6d0bd", "#000000", 16))
+            btn.setIconSize(QSize(15, 15))
+            btn.setToolTip(f"{text} mode (follows Windows at start-up; not saved)")
+            btn.clicked.connect(lambda _=False, m=mode: self.set_theme(m))
+            mode_group.addButton(btn)
+            self.mode_buttons[mode] = btn
+            switch.addWidget(btn, 1)
+        layout.addSpacing(6)
+        layout.addLayout(switch)
+        layout.addSpacing(4)
         note = label("Nothing is stored. Everything is erased when you close the app.", "tagline", wrap=True)
         note.setAlignment(Qt.AlignHCenter)
         layout.addWidget(note)
+        self._sync_theme_button()
         return side
+
+    # ------------------------------------------------------------------ light / dark
+    def _sync_theme_button(self) -> None:
+        self.mode_buttons[theme.MODE].setChecked(True)
+
+    def toggle_theme(self) -> None:
+        self.set_theme("light" if theme.is_dark() else "dark")
+
+    def set_theme(self, mode: str) -> None:
+        if mode == theme.MODE:
+            self._sync_theme_button()
+            return
+        theme.apply(QApplication.instance(), mode)
+        self._sync_theme_button()
+        for page in self.pages.values():
+            if hasattr(page, "restyle"):
+                page.restyle()
+            elif hasattr(page, "refresh"):
+                page.refresh()
+        self.statusBar().showMessage(f"{theme.MODE.title()} mode. This choice is not saved.", 4000)
 
     def set_mood(self, text: str, state: str = "idle") -> None:
         """What Cooper is up to: a plain-language line under the mascot, plus his pose (idle/busy/happy/sad)."""
@@ -165,7 +220,8 @@ class MainWindow(QMainWindow):
         page: ProjectSelectionPage = self.pages["project"]
         page.set_busy(False, f"Loaded {info.name}: {info.framework} detected.")
         page.refresh()
-        self.pages["progress"].reset()
+        for key in LIVE_PAGES:
+            self.pages[key].reset()
         self.statusBar().showMessage(f"Project loaded: {info.name} ({info.framework})", 6000)
         self.set_mood(f"Cooper recognises {info.framework}. Ready to test!", state="happy")
 
@@ -183,10 +239,12 @@ class MainWindow(QMainWindow):
         self.assessment = None
         self.run_worker = AssessmentWorker(self.project, self.adapter, config, self.exec)
         progress: TestingProgressPage = self.pages["progress"]
-        progress.begin(config.engines)
         w = self.run_worker
-        w.engine_started.connect(progress.engine_started)
-        w.engine_finished.connect(progress.engine_finished)
+        for key in LIVE_PAGES:  # the progress table, the flow graph and the workshop all follow the run
+            page = self.pages[key]
+            page.begin(config.engines)
+            w.engine_started.connect(page.engine_started)
+            w.engine_finished.connect(page.engine_finished)
         w.log.connect(progress.append)
         w.progress.connect(progress.set_progress)
         w.completed.connect(self._assessment_done)
@@ -211,7 +269,8 @@ class MainWindow(QMainWindow):
             self.stats["warnings"] += r.count(Status.WARNING)
             if r.engine_id in SECURITY_ENGINES:
                 self.stats["security"] += len(r.findings)
-        self.pages["progress"].finish(assessment.cancelled)
+        for key in LIVE_PAGES:
+            self.pages[key].finish(assessment.cancelled)
         self.statusBar().showMessage("Assessment cancelled." if assessment.cancelled else
                                      f"Assessment complete. Overall score: {assessment.overall_score}", 10000)
         found = sum(len(r.findings) for r in assessment.results)
@@ -225,7 +284,8 @@ class MainWindow(QMainWindow):
             self.go("results")
 
     def _assessment_failed(self, message: str) -> None:
-        self.pages["progress"].finish(False, message)
+        for key in LIVE_PAGES:
+            self.pages[key].finish(False, message)
         self.statusBar().showMessage("Assessment failed.", 8000)
         self.set_mood("Something went wrong. Check the activity log.", state="sad")
         QMessageBox.critical(self, "Assessment failed", message[:1500])
@@ -246,7 +306,8 @@ class MainWindow(QMainWindow):
         self.assessment = None
         self.stats = {k: 0 for k in self.stats}
         self.pages["config"].clear_secrets()
-        self.pages["progress"].reset()
+        for key in LIVE_PAGES:
+            self.pages[key].reset()
         self.go("dashboard")
         self.statusBar().showMessage("Session data cleared.", 6000)
         self.set_mood(MOOD_IDLE)

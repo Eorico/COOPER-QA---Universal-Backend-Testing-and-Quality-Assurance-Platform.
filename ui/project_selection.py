@@ -6,7 +6,7 @@ from PyQt5.QtWidgets import (QCheckBox, QFileDialog, QGridLayout, QHBoxLayout, Q
 
 from core.models import LAYERS
 from ui import theme
-from ui.widgets import Page, banner, card, cell, label
+from ui.widgets import Page, banner, card, cell, label, section_title, set_icon
 from utils.validators import validate_git_source, validate_project_dir, validate_zip
 
 
@@ -17,25 +17,28 @@ class ProjectSelectionPage(Page):
         self.main = main
 
         source_card, sl = card()
-        sl.addWidget(label("Source", "sectionTitle"))
+        sl.addLayout(section_title("Source", "folder"))
         row = QHBoxLayout()
         self.dir_btn = QPushButton("Browse project folder...")
         self.dir_btn.setObjectName("primary")
+        set_icon(self.dir_btn, "folder_open")
         self.dir_btn.clicked.connect(self._pick_dir)
         self.zip_btn = QPushButton("Select ZIP archive...")
+        set_icon(self.zip_btn, "archive")
         self.zip_btn.clicked.connect(self._pick_zip)
         row.addWidget(self.dir_btn)
         row.addWidget(self.zip_btn)
         row.addStretch(1)
         sl.addLayout(row)
 
-        sl.addWidget(label("Git repository", "sectionTitle"))
+        sl.addLayout(section_title("Git repository", "git"))
         sl.addWidget(label("Cloned with the Git installed on this computer, using its existing credentials. "
                            "Only a shallow copy is fetched, into the temporary workspace.", "muted", wrap=True))
         git_row = QHBoxLayout()
         self.git_edit = QLineEdit()
         self.git_edit.setPlaceholderText("https://host/owner/repository.git  or  C:\\path\\to\\local\\repository")
         self.git_btn = QPushButton("Clone repository")
+        set_icon(self.git_btn, "git")
         self.git_btn.clicked.connect(self._clone)
         git_row.addWidget(self.git_edit, 1)
         git_row.addWidget(self.git_btn)
@@ -60,6 +63,7 @@ class ProjectSelectionPage(Page):
         head.addStretch(1)
         self.next_btn = QPushButton("Continue to testing configuration")
         self.next_btn.setObjectName("primary")
+        set_icon(self.next_btn, "arrow_right")
         self.next_btn.clicked.connect(lambda: main.go("config"))
         head.addWidget(self.next_btn)
         il.addLayout(head)

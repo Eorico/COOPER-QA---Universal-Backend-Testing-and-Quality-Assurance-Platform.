@@ -9,7 +9,7 @@ from PyQt5.QtWidgets import (QHBoxLayout, QHeaderView, QPlainTextEdit, QProgress
 from core.models import EngineResult, Status
 from engines import all_engines
 from ui import theme
-from ui.widgets import Page, card, cell, colored, label
+from ui.widgets import Page, card, cell, colored, label, set_icon
 
 
 class TestingProgressPage(Page):
@@ -34,10 +34,12 @@ class TestingProgressPage(Page):
         self.cancel_btn = QPushButton("Cancel safely")
         self.cancel_btn.setObjectName("danger")
         self.cancel_btn.setEnabled(False)
+        set_icon(self.cancel_btn, "stop")
         self.cancel_btn.clicked.connect(self._cancel)
         self.results_btn = QPushButton("View results")
         self.results_btn.setObjectName("primary")
         self.results_btn.setEnabled(False)
+        set_icon(self.results_btn, "chart")
         self.results_btn.clicked.connect(lambda: main.go("results"))
         head.addWidget(self.cancel_btn)
         head.addWidget(self.results_btn)
@@ -156,6 +158,19 @@ class TestingProgressPage(Page):
             item = self.table.item(row, 1)
             if item and item.text() in ("Queued", "Running"):
                 self.table.setItem(row, 1, colored("Not run", theme.GREY))
+
+    def restyle(self) -> None:
+        """Re-colour the state and score cells after a light/dark switch."""
+        tones = {"Queued": theme.GREY, "Not run": theme.GREY, "Running": theme.ACCENT}
+        tones.update({s.value: c for s, c in theme.STATUS_COLOR.items()})
+        for row in range(self.table.rowCount()):
+            state = self.table.item(row, 1)
+            if state and state.text() in tones:
+                state.setForeground(QColor(tones[state.text()]))
+            score = self.table.item(row, 2)
+            if score and score.text():
+                value = None if score.text() == "–" else float(score.text())
+                score.setForeground(QColor(theme.score_color(value)))
 
     def reset(self) -> None:
         self.log.clear()

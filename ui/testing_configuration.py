@@ -6,7 +6,8 @@ from PyQt5.QtWidgets import QCheckBox, QGridLayout, QHBoxLayout, QLineEdit, QMes
 from core.models import RunConfig
 from engines import all_engines
 from ui import theme
-from ui.widgets import Page, banner, card, label
+from ui.widgets import Page, banner, card, label, icon_label, section_title, set_icon
+from ui.icons import ENGINE_ICONS
 from utils.validators import validate_url
 
 
@@ -20,8 +21,7 @@ class TestingConfigurationPage(Page):
 
         modules_card, ml = card()
         head = QHBoxLayout()
-        head.addWidget(label("Testing modules", "sectionTitle"))
-        head.addStretch(1)
+        head.addLayout(section_title("Testing modules", "grid"), 1)
         all_btn = QPushButton("Select all")
         none_btn = QPushButton("Clear")
         static_btn = QPushButton("Static analysis only")
@@ -29,6 +29,9 @@ class TestingConfigurationPage(Page):
         all_btn.clicked.connect(lambda: self._set_all(True))
         none_btn.clicked.connect(lambda: self._set_all(False))
         static_btn.clicked.connect(self._static_only)
+        set_icon(static_btn, "search")
+        set_icon(all_btn, "check")
+        set_icon(none_btn, "x")
         for b in (static_btn, all_btn, none_btn):
             head.addWidget(b)
         ml.addLayout(head)
@@ -43,7 +46,12 @@ class TestingConfigurationPage(Page):
             self.boxes[engine.id] = box
             cellw, cl = card(margins=0, spacing=2)
             cellw.setObjectName("")
-            cl.addWidget(box)
+            top_row = QHBoxLayout()
+            top_row.setSpacing(6)
+            top_row.addWidget(box)
+            top_row.addWidget(icon_label(ENGINE_ICONS.get(engine.id, "cog"), "ACCENT", 16))
+            top_row.addStretch(1)
+            cl.addLayout(top_row)
             note = engine.description + ("  Needs a running application." if engine.needs_target else "")
             desc = label(note, "muted", wrap=True)
             desc.setContentsMargins(26, 0, 0, 0)
@@ -53,7 +61,7 @@ class TestingConfigurationPage(Page):
         self.body.addWidget(modules_card)
 
         target_card, tl = card()
-        tl.addWidget(label("Running application (optional)", "sectionTitle"))
+        tl.addLayout(section_title("Running application (optional)", "plug"))
         tl.addWidget(label("Live modules send requests to this address. Leave it empty to run source-code analysis only. "
                            "COOPER QA does not start your application for you.", "muted", wrap=True))
         form = QGridLayout()
@@ -89,7 +97,7 @@ class TestingConfigurationPage(Page):
         self.body.addWidget(target_card)
 
         pen_card, pl = card()
-        pl.addWidget(label("Penetration testing authorization", "sectionTitle"))
+        pl.addLayout(section_title("Penetration testing authorization", "target"))
         pl.addWidget(banner("Only test systems you own or have written permission to test. Probing systems without "
                             "authorization is illegal in most jurisdictions.", warn=True))
         self.authorized = QCheckBox("I confirm I am authorized to perform security testing against the target above")
@@ -100,7 +108,7 @@ class TestingConfigurationPage(Page):
         self.body.addWidget(pen_card)
 
         opt_card, ol = card()
-        ol.addWidget(label("Execution options", "sectionTitle"))
+        ol.addLayout(section_title("Execution options", "sliders"))
         self.use_docker = QCheckBox("Run the project's unit tests in an isolated Docker container (no network, CPU/memory limits)")
         self.use_docker.setChecked(True)
         self.net_install = QCheckBox("Allow network access while the container installs dependencies (tests still run offline)")
@@ -131,9 +139,11 @@ class TestingConfigurationPage(Page):
         self.hint = label("", "muted", wrap=True)
         actions.addWidget(self.hint, 1)
         self.selected_btn = QPushButton("Run selected modules")
+        set_icon(self.selected_btn, "play")
         self.selected_btn.clicked.connect(lambda: self._start(False))
         self.full_btn = QPushButton("Run complete assessment")
         self.full_btn.setObjectName("primary")
+        set_icon(self.full_btn, "play")
         self.full_btn.clicked.connect(lambda: self._start(True))
         actions.addWidget(self.selected_btn)
         actions.addWidget(self.full_btn)

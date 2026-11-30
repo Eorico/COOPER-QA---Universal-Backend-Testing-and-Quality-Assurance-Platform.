@@ -1,17 +1,90 @@
-"""E. Results Dashboard - scores, findings by severity, checks, explanations and suggested fixes."""
+"""E. Results Dashboard - score, findings by severity, category scores, checks, explanations and fixes."""
 from __future__ import annotations
 
 from html import escape
 
-from PyQt5.QtCore import Qt
-from PyQt5.QtGui import QColor
-from PyQt5.QtWidgets import (QComboBox, QHBoxLayout, QHeaderView, QLineEdit, QPushButton, QSplitter, QTableWidget,
-                             QTabWidget, QTextBrowser, QVBoxLayout, QWidget)
+from PyQt5.QtCore import QRectF, QSize, Qt
+from PyQt5.QtGui import QColor, QFont, QPainter, QPen
+from PyQt5.QtWidgets import (QComboBox, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLineEdit, QPushButton,
+                             QScrollArea, QSplitter, QStyle, QStyledItemDelegate, QTableWidget, QTabWidget,
+                             QTextBrowser, QVBoxLayout, QWidget)
 
-from core.models import CATEGORIES, SEVERITY_ORDER, Status
+from core.models import CATEGORIES, SEVERITY_ORDER, Severity, Status
 from core.result_normalizer import grade
-from ui import theme
-from ui.widgets import Page, ScoreRing, banner, card, cell, colored, label
+from ui import icons, theme
+from ui.widgets import (Donut, Meter, Page, ScoreRing, SeverityBars, banner, card, cell, chip, icon_label,
+                        label, on_theme, paint_meter, pill_path, section_title, set_icon)
+
+CATEGORY_ICONS = {"Security": "shield", "Vulnerabilities": "bug", "Unit Testing": "flask", "Functional Testing": "cog",
+                  "API Reliability": "plug", "Authentication": "key", "Database Connectivity": "database",
+                  "Layer Quality": "layers", "Performance": "gauge"}
+SEVERITY_TONE = {Severity.CRITICAL: "CRITICAL", Severity.HIGH: "RED", Severity.MEDIUM: "AMBER", Severity.LOW: "ACCENT",
+                 Severity.INFO: "GREY"}
+STATUS_TONE = {Status.PASSED: "GREEN", Status.FAILED: "RED", Status.WARNING: "AMBER", Status.NOT_TESTED: "GREY",
+               Status.INCONCLUSIVE: "VIOLET"}
+PILL_ROLE = Qt.UserRole + 1     # theme tone name for the pill colour
+SCORE_ROLE = Qt.UserRole + 2    # numeric score for the meter column
+
+
+class PillDelegate(QStyledItemDelegate):
+    """Paints the cell text as a rounded coloured pill (status or severity)."""
+
+    def paint(self, p: QPainter, option, index) -> None:
+        tone = index.data(PILL_ROLE)
+        if not tone:
+            return super().paint(p, option, index)
+        self.initStyleOption(option, index)
+        text = option.text
+        option.text = ""
+        option.widget.style().drawControl(QStyle.CE_ItemViewItem, option, p, option.widget)
+        p.save()
+        p.setRenderHint(QPainter.Antialiasing)
+        col = QColor(getattr(theme, tone, tone))
+        f = QFont(option.font)
+        f.setBold(True)
+        f.setPointSizeF(8.5)
+        p.setFont(f)
+        w = p.fontMetrics().horizontalAdvance(text) + 28
+        r = QRectF(option.rect.left() + 6, option.rect.center().y() - 10, w, 20)
+        fill = QColor(col)
+        fill.setAlpha(46 if theme.is_dark() else 30)
+        p.setPen(QPen(col, 1.2))
+        p.setBrush(fill)
+        p.drawPath(pill_path(r))
+        p.setPen(Qt.NoPen)
+        p.setBrush(col)
+        p.drawEllipse(QRectF(r.left() + 9, r.center().y() - 3, 6, 6))
+        p.setPen(col)
+        p.drawText(r.adjusted(19, 0, -4, 0), Qt.AlignVCenter | Qt.AlignLeft, text)
+        p.restore()
+
+    def sizeHint(self, option, index) -> QSize:
+        s = super().sizeHint(option, index)
+        return QSize(s.width() + 44, max(s.height(), 30))
+
+
+class MeterDelegate(QStyledItemDelegate):
+    """Score as a number plus a small glossy meter."""
+
+    def paint(self, p: QPainter, option, index) -> None:
+        score = index.data(SCORE_ROLE)
+        self.initStyleOption(option, index)
+        option.text = ""
+        option.widget.style().drawControl(QStyle.CE_ItemViewItem, option, p, option.widget)
+        p.save()
+        p.setRenderHint(QPainter.Antialiasing)
+        r = option.rect.adjusted(8, 0, -8, 0)
+        f = QFont(option.font)
+        f.setBold(True)
+        p.setFont(f)
+        p.setPen(QColor(theme.score_color(score)))
+        p.drawText(QRectF(r.left(), r.top(), 30, r.height()), Qt.AlignVCenter | Qt.AlignLeft,
+                   "–" if score is None else f"{score:.0f}")
+        paint_meter(p, QRectF(r.left() + 34, r.center().y() - 4, max(10, r.width() - 34), 8), score)
+        p.restore()
+
+    def sizeHint(self, option, index) -> QSize:
+        return QSize(130, 30)
 
 
 def _table(headers: list[str], stretch: int) -> QTableWidget:
@@ -23,104 +96,220 @@ def _table(headers: list[str], stretch: int) -> QTableWidget:
     t.setSelectionMode(QTableWidget.SingleSelection)
     t.setAlternatingRowColors(True)
     t.setWordWrap(False)
-    t.verticalHeader().setDefaultSectionSize(29)
+    t.setShowGrid(False)
+    t.verticalHeader().setDefaultSectionSize(34)
     for i in range(len(headers)):
         t.horizontalHeader().setSectionResizeMode(i, QHeaderView.Stretch if i == stretch else QHeaderView.ResizeToContents)
     return t
+
+
+def pill_item(text: str, tone: str):
+    item = cell(text)
+    item.setData(PILL_ROLE, tone)
+    return item
+
+
+def score_item(score):
+    item = cell("" if score is None else f"{score:.0f}")
+    item.setData(SCORE_ROLE, score)
+    return item
+
+
+class CategoryTile(QFrame):
+    def __init__(self, name: str) -> None:
+        super().__init__()
+        self.setObjectName("card")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(12, 10, 12, 10)
+        lay.setSpacing(6)
+        head = QHBoxLayout()
+        head.setSpacing(8)
+        head.addWidget(icon_label(CATEGORY_ICONS.get(name, "cog"), "ACCENT", 18))
+        title = label(name, "sectionTitle")
+        title.setStyleSheet("font-size: 10pt;")
+        head.addWidget(title, 1)
+        self.grade = label("", "chip")
+        head.addWidget(self.grade)
+        lay.addLayout(head)
+        row = QHBoxLayout()
+        self.score = label("–", "statValue")
+        self.score.setStyleSheet("font-size: 18pt;")
+        row.addWidget(self.score)
+        self.status = label("", "muted")
+        row.addWidget(self.status, 1, Qt.AlignRight | Qt.AlignVCenter)
+        lay.addLayout(row)
+        self.meter = Meter(9)
+        lay.addWidget(self.meter)
+        self._data = (Status.NOT_TESTED, None)
+        on_theme(self, self._paint)
+
+    def set(self, status: Status, score) -> None:
+        self._data = (status, score)
+        self._paint()
+
+    def _paint(self) -> None:
+        status, score = self._data
+        self.score.setText("–" if score is None else f"{score:.0f}")
+        self.score.setStyleSheet(f"font-size: 18pt; color: {theme.score_color(score)};")
+        self.status.setText(status.value)
+        self.status.setStyleSheet(f"color: {theme.STATUS_COLOR[status]}; font-weight: 700;")
+        self.grade.setText(f"Grade {grade(score)}")
+        self.meter.set(score)
 
 
 class ResultsDashboardPage(Page):
     def __init__(self, main) -> None:
         super().__init__("Results Dashboard", "", scroll=False)
         self.main = main
-        self.empty = banner("No results yet. Run an assessment from Testing Configuration.")
+        self.empty = banner("No results yet. Run an assessment from Testing Configuration, then come back here.")
         self.body.addWidget(self.empty)
         self.tabs = QTabWidget()
+        self.tabs.setIconSize(QSize(16, 16))
         self.body.addWidget(self.tabs, 1)
         self._build_overview()
         self._build_findings()
         self._build_checks()
         self._build_measurements()
+        self._tab_icons()
+        on_theme(self, self._tab_icons)
         self.refresh()
+
+    @staticmethod
+    def _fixed(table: QTableWidget, widths: dict) -> None:
+        for col, width in widths.items():
+            table.horizontalHeader().setSectionResizeMode(col, QHeaderView.Interactive)
+            table.setColumnWidth(col, width)
+        table.setTextElideMode(Qt.ElideRight)
+
+    def _tab_icons(self) -> None:
+        for i, name in enumerate(("dashboard", "bug", "check", "gauge")):
+            self.tabs.setTabIcon(i, icons.icon(name, theme.BTN_TEXT, "#000000", 16))
 
     # ------------------------------------------------------------------ overview
     def _build_overview(self) -> None:
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
         host = QWidget()
+        host.setObjectName("page")
         layout = QVBoxLayout(host)
-        layout.setContentsMargins(0, 12, 0, 0)
-        layout.setSpacing(12)
-        top = QHBoxLayout()
-        top.setSpacing(12)
-        score_card, sl = card()
-        self.ring = ScoreRing(160)
-        sl.addWidget(self.ring, 0, Qt.AlignHCenter)
-        self.headline = label("", wrap=True)
-        self.headline.setAlignment(Qt.AlignHCenter)
-        sl.addWidget(self.headline)
+        layout.setContentsMargins(0, 14, 6, 6)
+        layout.setSpacing(14)
+        scroll.setWidget(host)
+
+        hero, hl = card(QHBoxLayout, margins=20, spacing=22, name="heroCard")
+        self.ring = ScoreRing(168)
+        hl.addWidget(self.ring, 0, Qt.AlignVCenter)
+        mid = QVBoxLayout()
+        mid.setSpacing(6)
+        mid.addWidget(label("ASSESSMENT RESULT", "kicker"))
+        self.project_title = label("", "heroTitle")
+        mid.addWidget(self.project_title)
+        self.chips = QHBoxLayout()
+        self.chips.setSpacing(6)
+        mid.addLayout(self.chips)
+        self.verdict = label("", wrap=True)
+        self.verdict.setStyleSheet("font-size: 11pt;")
+        mid.addWidget(self.verdict)
+        buttons = QHBoxLayout()
         report_btn = QPushButton("Open report")
         report_btn.setObjectName("primary")
+        set_icon(report_btn, "document")
         report_btn.clicked.connect(lambda: self.main.go("report"))
-        sl.addWidget(report_btn)
-        sl.addStretch(1)
-        top.addWidget(score_card, 1)
-        sev_card, vl = card()
-        vl.addWidget(label("Findings by severity", "sectionTitle"))
-        self.sev_labels = {}
-        for sev in SEVERITY_ORDER:
-            row = QHBoxLayout()
-            name = label(sev.value)
-            name.setStyleSheet(f"color: {theme.SEVERITY_COLOR[sev]}; font-weight: 600;")
-            value = label("0", "sectionTitle")
-            row.addWidget(name)
-            row.addStretch(1)
-            row.addWidget(value)
-            self.sev_labels[sev] = value
-            vl.addLayout(row)
-        vl.addWidget(label("Checks", "sectionTitle"))
-        self.check_summary = label("", "muted", wrap=True)
-        vl.addWidget(self.check_summary)
-        vl.addStretch(1)
-        top.addWidget(sev_card, 1)
-        cat_card, cl = card()
-        cl.addWidget(label("Assessment scores by category", "sectionTitle"))
-        self.categories = _table(["Category", "Result", "Score", "Grade"], 0)
-        self.categories.setSelectionMode(QTableWidget.NoSelection)
-        cl.addWidget(self.categories)
-        top.addWidget(cat_card, 3)
-        layout.addLayout(top, 4)
+        findings_btn = QPushButton("Review findings")
+        findings_btn.setObjectName("danger")
+        set_icon(findings_btn, "bug")
+        findings_btn.clicked.connect(lambda: self.tabs.setCurrentIndex(1))
+        buttons.addWidget(report_btn)
+        buttons.addWidget(findings_btn)
+        buttons.addStretch(1)
+        mid.addStretch(1)
+        mid.addLayout(buttons)
+        hl.addLayout(mid, 1)
+        stats = QGridLayout()
+        stats.setHorizontalSpacing(18)
+        stats.setVerticalSpacing(4)
+        self.hero_stats = {}
+        for i, (key, caption) in enumerate((("findings", "Findings"), ("failed", "Failed checks"),
+                                            ("passed", "Checks passed"), ("modules", "Modules scored"))):
+            value = label("0", "statValue")
+            value.setStyleSheet("color: #ffc91f; font-size: 20pt;")
+            stats.addWidget(value, (i // 2) * 2, i % 2)
+            stats.addWidget(label(caption, "muted"), (i // 2) * 2 + 1, i % 2)
+            self.hero_stats[key] = value
+        hl.addLayout(stats)
+        layout.addWidget(hero)
+
+        row = QHBoxLayout()
+        row.setSpacing(14)
+        sev_card, sl = card()
+        sl.addLayout(section_title("Findings by severity", "alert"))
+        self.sev_bars = SeverityBars()
+        sl.addWidget(self.sev_bars, 1)
+        row.addWidget(sev_card, 3)
+        chk_card, cl = card()
+        cl.addLayout(section_title("Checks", "check"))
+        self.donut = Donut(132)
+        cl.addWidget(self.donut, 1)
+        row.addWidget(chk_card, 2)
+        layout.addLayout(row)
+
+        cat_card, catl = card()
+        catl.addLayout(section_title("Scores by category", "grid"))
+        grid = QGridLayout()
+        grid.setSpacing(10)
+        self.tiles = {}
+        for i, c in enumerate(CATEGORIES):
+            tile = CategoryTile(c)
+            self.tiles[c] = tile
+            grid.addWidget(tile, i // 3, i % 3)
+        catl.addLayout(grid)
+        layout.addWidget(cat_card)
+
         mod_card, ml = card()
-        ml.addWidget(label("Modules", "sectionTitle"))
+        ml.addLayout(section_title("Modules", "flow"))
         self.modules = _table(["Module", "Result", "Score", "Passed", "Failed", "Findings", "Time", "Outcome"], 7)
         self.modules.setSelectionMode(QTableWidget.NoSelection)
+        self.modules.setItemDelegateForColumn(1, PillDelegate(self.modules))
+        self.modules.setItemDelegateForColumn(2, MeterDelegate(self.modules))
+        self.modules.horizontalHeader().setSectionResizeMode(2, QHeaderView.Fixed)
+        self.modules.setColumnWidth(2, 140)
+        self.modules.setMinimumHeight(390)
         ml.addWidget(self.modules)
-        layout.addWidget(mod_card, 5)
-        self.tabs.addTab(host, "Overview")
+        layout.addWidget(mod_card)
+        self.tabs.addTab(scroll, "Overview")
 
     # ------------------------------------------------------------------ findings
     def _build_findings(self) -> None:
         host = QWidget()
         layout = QVBoxLayout(host)
-        layout.setContentsMargins(0, 12, 0, 0)
+        layout.setContentsMargins(0, 14, 0, 0)
         filters = QHBoxLayout()
         self.sev_filter = QComboBox()
         self.sev_filter.addItems(["All severities"] + [s.value for s in SEVERITY_ORDER])
         self.mod_filter = QComboBox()
         self.search = QLineEdit()
-        self.search.setPlaceholderText("Filter by text, file or rule...")
+        self.search.setPlaceholderText("Search findings by text, file or rule...")
         self.search.setClearButtonEnabled(True)
-        self.count = label("", "muted")
+        self.search.addAction(icons.icon("search", theme.MUTED), QLineEdit.LeadingPosition)
+        self.count = chip("")
         for w in (self.sev_filter, self.mod_filter):
             filters.addWidget(w)
         filters.addWidget(self.search, 1)
         filters.addWidget(self.count)
         layout.addLayout(filters)
-        split = QSplitter(Qt.Vertical)
+        split = QSplitter(Qt.Horizontal)
         self.findings = _table(["Severity", "Module", "Finding", "Location"], 2)
+        self.findings.setItemDelegateForColumn(0, PillDelegate(self.findings))
+        self._fixed(self.findings, {1: 170, 3: 190})
         split.addWidget(self.findings)
+        detail_card, dl = card(margins=14)
+        dl.addLayout(section_title("Details and suggested fix", "info"))
         self.detail = QTextBrowser()
         self.detail.setOpenExternalLinks(False)
         self.detail.setPlaceholderText("Select a finding to see the explanation and the suggested fix.")
-        split.addWidget(self.detail)
+        dl.addWidget(self.detail, 1)
+        split.addWidget(detail_card)
         split.setStretchFactor(0, 3)
         split.setStretchFactor(1, 2)
         layout.addWidget(split, 1)
@@ -134,33 +323,46 @@ class ResultsDashboardPage(Page):
     def _build_checks(self) -> None:
         host = QWidget()
         layout = QVBoxLayout(host)
-        layout.setContentsMargins(0, 12, 0, 0)
+        layout.setContentsMargins(0, 14, 0, 0)
         filters = QHBoxLayout()
         self.status_filter = QComboBox()
         self.status_filter.addItems(["All results", "Failed and warnings"] + [s.value for s in Status])
-        self.check_count = label("", "muted")
+        self.check_count = chip("")
         filters.addWidget(self.status_filter)
         filters.addStretch(1)
         filters.addWidget(self.check_count)
         layout.addLayout(filters)
         self.checks = _table(["Result", "Module", "Check", "Detail", "Time"], 3)
+        self.checks.setItemDelegateForColumn(0, PillDelegate(self.checks))
+        self._fixed(self.checks, {1: 190, 2: 300})
         layout.addWidget(self.checks, 1)
         self.status_filter.currentIndexChanged.connect(lambda _: self._fill_checks())
         self.tabs.addTab(host, "Passed and failed checks")
 
     def _build_measurements(self) -> None:
         host = QWidget()
-        layout = QVBoxLayout(host)
-        layout.setContentsMargins(0, 12, 0, 0)
+        layout = QHBoxLayout(host)
+        layout.setContentsMargins(0, 14, 0, 0)
+        layout.setSpacing(14)
+        m_card, ml = card()
+        ml.addLayout(section_title("Measurements", "gauge"))
         self.measurements = _table(["Module", "Measurement", "Value"], 1)
         self.measurements.setSelectionMode(QTableWidget.NoSelection)
-        layout.addWidget(self.measurements, 3)
-        layout.addWidget(label("Testing limitations", "sectionTitle"))
+        ml.addWidget(self.measurements, 1)
+        layout.addWidget(m_card, 3)
+        l_card, ll = card()
+        ll.addLayout(section_title("Testing limitations", "info"))
+        ll.addWidget(label("What this assessment could not check, so a pass is never over-stated.", "muted", wrap=True))
         self.limits = QTextBrowser()
-        layout.addWidget(self.limits, 2)
+        ll.addWidget(self.limits, 1)
+        layout.addWidget(l_card, 2)
         self.tabs.addTab(host, "Measurements and limitations")
 
     # ------------------------------------------------------------------ data
+    def restyle(self) -> None:
+        self.refresh()
+        self._show_finding()
+
     def refresh(self) -> None:
         a = self.main.assessment
         self.tabs.setVisible(a is not None)
@@ -169,38 +371,59 @@ class ResultsDashboardPage(Page):
             return
         self.ring.set(a.overall_score, f"Grade {grade(a.overall_score)}")
         duration = (a.finished - a.started).total_seconds() if a.finished else 0
-        self.headline.setText(f"<b>{escape(a.project_name)}</b><br><span style='color:{theme.MUTED};'>"
-                              f"{escape(a.framework)} · {duration:.0f}s"
-                              + (" · cancelled" if a.cancelled else "") + "</span>")
+        self.project_title.setText(a.project_name)
+        while self.chips.count():
+            item = self.chips.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+        for text in (a.framework, a.language, f"{a.started:%d %b %Y, %H:%M}", f"{duration:.0f}s") + (("Cancelled",) if a.cancelled else ()):
+            if text:
+                self.chips.addWidget(chip(text))
+        self.chips.addStretch(1)
         sev = a.severity_counts()
-        for s, widget in self.sev_labels.items():
-            widget.setText(str(sev[s]))
         tests = a.test_counts()
-        self.check_summary.setText(f"{tests[Status.PASSED]} passed · {tests[Status.FAILED]} failed · "
-                                   f"{tests[Status.WARNING]} warnings · {tests[Status.NOT_TESTED]} not tested · "
-                                   f"{tests[Status.INCONCLUSIVE]} inconclusive")
-        self.categories.setRowCount(len(CATEGORIES))
-        for i, c in enumerate(CATEGORIES):
-            status = a.category_status.get(c, Status.NOT_TESTED)
-            score = a.category_scores.get(c)
-            self.categories.setItem(i, 0, cell(c))
-            self.categories.setItem(i, 1, colored(status.value, theme.STATUS_COLOR[status]))
-            self.categories.setItem(i, 2, colored("–" if score is None else f"{score:.0f}", theme.score_color(score)))
-            self.categories.setItem(i, 3, cell(grade(score)))
+        serious = sev[Severity.CRITICAL] + sev[Severity.HIGH]
+        score = a.overall_score
+        if a.cancelled:
+            verdict = "The assessment was cancelled, so these results are partial."
+        elif score is None:
+            verdict = "Not enough modules ran to give an overall score."
+        elif serious:
+            verdict = (f"Needs attention: {serious} critical or high finding{'s' if serious != 1 else ''} "
+                       "should be fixed before release.")
+        elif score >= 80:
+            verdict = "Looking healthy. Review the remaining findings when you have time."
+        else:
+            verdict = "Some areas need work. Start with the lowest-scoring categories below."
+        self.verdict.setText(verdict)
+        self.hero_stats["findings"].setText(str(sum(sev.values())))
+        self.hero_stats["failed"].setText(str(tests[Status.FAILED]))
+        self.hero_stats["passed"].setText(str(tests[Status.PASSED]))
+        self.hero_stats["modules"].setText(f"{sum(1 for r in a.results if r.score is not None)}/{len(a.results)}")
+        self.sev_bars.set([(s.value, sev[s], SEVERITY_TONE[s]) for s in SEVERITY_ORDER])
+        self.donut.set([(s.value, tests[s], STATUS_TONE[s]) for s in
+                        (Status.PASSED, Status.WARNING, Status.FAILED, Status.INCONCLUSIVE, Status.NOT_TESTED)])
+        for c, tile in self.tiles.items():
+            tile.set(a.category_status.get(c, Status.NOT_TESTED), a.category_scores.get(c))
         self.modules.setRowCount(len(a.results))
         for i, r in enumerate(a.results):
             status = r.status or Status.INCONCLUSIVE
-            self.modules.setItem(i, 0, cell(r.name))
-            self.modules.setItem(i, 1, colored(status.value, theme.STATUS_COLOR[status]))
-            self.modules.setItem(i, 2, colored("–" if r.score is None else f"{r.score:.0f}", theme.score_color(r.score)))
+            name = cell(r.name)
+            name.setIcon(icons.icon(icons.ENGINE_ICONS.get(r.engine_id, "cog"), theme.ACCENT, size=16))
+            self.modules.setItem(i, 0, name)
+            self.modules.setItem(i, 1, pill_item(status.value, STATUS_TONE[status]))
+            self.modules.setItem(i, 2, score_item(r.score))
             self.modules.setItem(i, 3, cell(str(r.count(Status.PASSED))))
             self.modules.setItem(i, 4, cell(str(r.count(Status.FAILED))))
             self.modules.setItem(i, 5, cell(str(len(r.findings))))
             self.modules.setItem(i, 6, cell(f"{r.duration_s:.1f}s"))
             self.modules.setItem(i, 7, cell(r.summary, True))
         self.mod_filter.blockSignals(True)
+        current = self.mod_filter.currentText()
         self.mod_filter.clear()
         self.mod_filter.addItems(["All modules"] + [r.name for r in a.results if r.findings])
+        if current:
+            self.mod_filter.setCurrentText(current)
         self.mod_filter.blockSignals(False)
         self._fill_findings()
         self._fill_checks()
@@ -231,7 +454,7 @@ class ResultsDashboardPage(Page):
             self.shown.append((r, f))
         self.findings.setRowCount(len(self.shown))
         for i, (r, f) in enumerate(self.shown):
-            self.findings.setItem(i, 0, colored(f.severity.value, theme.SEVERITY_COLOR[f.severity]))
+            self.findings.setItem(i, 0, pill_item(f.severity.value, SEVERITY_TONE[f.severity]))
             self.findings.setItem(i, 1, cell(r.name))
             self.findings.setItem(i, 2, cell(f.title, True))
             self.findings.setItem(i, 3, cell(f.location, True))
@@ -248,18 +471,24 @@ class ResultsDashboardPage(Page):
             return
         r, f = self.shown[row]
         color = theme.SEVERITY_COLOR[f.severity]
-        parts = [f"<h3 style='margin-bottom:4px;'>{escape(f.title)}</h3>",
-                 f"<p><span style='color:{color}; font-weight:bold;'>{f.severity.value}</span>"
-                 f" &nbsp;·&nbsp; {escape(r.name)}"
-                 + (f" &nbsp;·&nbsp; <span style='color:{theme.MUTED};'>{escape(f.location)}</span>" if f.location else "") + "</p>"]
+        box = theme.TABLE_ALT
+        parts = [f"<p style='margin:0;'><span style='color:{color}; font-weight:bold; font-size:9pt;'>"
+                 f"&#9679; {f.severity.value.upper()}</span> &nbsp;<span style='color:{theme.MUTED};'>{escape(r.name)}</span></p>",
+                 f"<h2 style='margin-top:4px; margin-bottom:6px;'>{escape(f.title)}</h2>"]
+        if f.location:
+            parts.append(f"<p style='color:{theme.MUTED}; font-family:Consolas,monospace;'>{escape(f.location)}</p>")
         if f.description:
-            parts.append(f"<p><b>Explanation</b><br>{escape(f.description)}</p>")
+            parts.append(f"<p style='font-weight:bold; color:{theme.ACCENT}; margin-bottom:2px;'>WHAT WAS FOUND</p>"
+                         f"<p style='margin-top:0;'>{escape(f.description)}</p>")
         if f.evidence:
-            parts.append(f"<p><b>Evidence</b><br><span style='font-family:Consolas,monospace; color:#2b2b2b;'>{escape(f.evidence)}</span></p>")
+            parts.append(f"<p style='font-weight:bold; color:{theme.ACCENT}; margin-bottom:2px;'>EVIDENCE</p>"
+                         f"<table width='100%' cellpadding='8' style='background-color:{box};'><tr><td>"
+                         f"<span style='font-family:Consolas,monospace;'>{escape(f.evidence)}</span></td></tr></table>")
         if f.recommendation:
-            parts.append(f"<p><b style='color:{theme.GREEN};'>Suggested fix</b><br>{escape(f.recommendation)}</p>")
+            parts.append(f"<p style='font-weight:bold; color:{theme.GREEN}; margin-bottom:2px;'>SUGGESTED FIX</p>"
+                         f"<p style='margin-top:0;'>{escape(f.recommendation)}</p>")
         if f.rule:
-            parts.append(f"<p style='color:{theme.MUTED};'>Rule: {escape(f.rule)}</p>")
+            parts.append(f"<p style='color:{theme.MUTED}; font-size:8.5pt;'>Rule: {escape(f.rule)}</p>")
         self.detail.setHtml("".join(parts))
 
     def _fill_checks(self) -> None:
@@ -274,7 +503,7 @@ class ResultsDashboardPage(Page):
         rows.sort(key=lambda rt: order.index(rt[1].status))
         self.checks.setRowCount(len(rows))
         for i, (r, t) in enumerate(rows):
-            self.checks.setItem(i, 0, colored(t.status.value, theme.STATUS_COLOR[t.status]))
+            self.checks.setItem(i, 0, pill_item(t.status.value, STATUS_TONE[t.status]))
             self.checks.setItem(i, 1, cell(r.name))
             self.checks.setItem(i, 2, cell(t.name, True))
             self.checks.setItem(i, 3, cell(t.detail, True))
@@ -282,3 +511,5 @@ class ResultsDashboardPage(Page):
             time_item.setForeground(QColor(theme.MUTED))
             self.checks.setItem(i, 4, time_item)
         self.check_count.setText(f"{len(rows)} of {sum(len(r.tests) for r in a.results)} checks")
+
+

@@ -6,7 +6,7 @@ from PyQt5.QtWidgets import QGridLayout, QHBoxLayout, QPushButton, QVBoxLayout
 
 from core.result_normalizer import grade
 from ui import theme
-from ui.widgets import Page, ScoreRing, StatCard, banner, card, label
+from ui.widgets import Page, ScoreRing, StatCard, banner, card, label, on_theme, section_title, set_icon, set_kind
 
 
 class DashboardPage(Page):
@@ -16,9 +16,9 @@ class DashboardPage(Page):
         self.main = main
         steps_card, steps = card(QHBoxLayout, spacing=18)
         self.step_badges = []
-        self.select_btn = QPushButton("Select project")
-        self.configure_btn = QPushButton("Choose tests")
-        self.view_btn = QPushButton("See results")
+        self.select_btn = set_icon(QPushButton("Select project"), "folder")
+        self.configure_btn = set_icon(QPushButton("Choose tests"), "sliders")
+        self.view_btn = set_icon(QPushButton("See results"), "chart")
         for number, title, hint, button, target in (
             (1, "Pick your project", "A folder, a ZIP file or a Git repository. Your original files are never changed.",
              self.select_btn, "project"),
@@ -44,11 +44,11 @@ class DashboardPage(Page):
         stats = QHBoxLayout()
         stats.setSpacing(12)
         self.cards = {
-            "executed": StatCard("Tests executed this session"),
-            "passed": StatCard("Passed", theme.GREEN),
-            "failed": StatCard("Failed", theme.RED),
-            "warnings": StatCard("Warnings", theme.AMBER),
-            "security": StatCard("Security findings", theme.VIOLET),
+            "executed": StatCard("Tests executed this session", "TEXT", "pulse"),
+            "passed": StatCard("Passed", "GREEN", "check"),
+            "failed": StatCard("Failed", "RED", "x"),
+            "warnings": StatCard("Warnings", "AMBER", "alert"),
+            "security": StatCard("Security findings", "VIOLET", "shield"),
         }
         for c in self.cards.values():
             stats.addWidget(c)
@@ -57,7 +57,7 @@ class DashboardPage(Page):
         row = QHBoxLayout()
         row.setSpacing(12)
         project_card, pl = card()
-        pl.addWidget(label("Current project", "sectionTitle"))
+        pl.addLayout(section_title("Current project", "folder"))
         self.project_grid = QGridLayout()
         self.project_grid.setHorizontalSpacing(18)
         self.project_grid.setVerticalSpacing(6)
@@ -74,6 +74,7 @@ class DashboardPage(Page):
         buttons = QHBoxLayout()
         self.end_btn = QPushButton("End session and clean up")
         self.end_btn.setObjectName("danger")
+        set_icon(self.end_btn, "trash")
         self.end_btn.setToolTip("Removes the temporary project copy, results and all temporary files now.")
         self.end_btn.clicked.connect(main.end_session)
         buttons.addStretch(1)
@@ -82,13 +83,13 @@ class DashboardPage(Page):
         row.addWidget(project_card, 3)
 
         score_card, sl = card()
-        sl.addWidget(label("Latest assessment", "sectionTitle"))
+        sl.addLayout(section_title("Latest assessment", "gauge"))
         self.ring = ScoreRing(150)
         sl.addWidget(self.ring, 0, Qt.AlignHCenter)
         self.score_note = label("No assessment has been run yet.", "muted", wrap=True)
         self.score_note.setAlignment(Qt.AlignHCenter)
         sl.addWidget(self.score_note)
-        self.results_btn = QPushButton("Open results")
+        self.results_btn = set_icon(QPushButton("Open results"), "chart")
         self.results_btn.clicked.connect(lambda: main.go("results"))
         sl.addWidget(self.results_btn)
         sl.addStretch(1)
@@ -96,7 +97,7 @@ class DashboardPage(Page):
         self.body.addLayout(row)
 
         env_card, el = card()
-        el.addWidget(label("Environment", "sectionTitle"))
+        el.addLayout(section_title("Environment", "cog"))
         el.addWidget(label("Optional tools extend what COOPER QA can check. Anything missing is reported as "
                            "Not Tested rather than guessed.", "muted", wrap=True))
         self.env_layout = QVBoxLayout()
@@ -107,9 +108,12 @@ class DashboardPage(Page):
         self.body.addWidget(banner("Private by design: statistics, results and project copies exist only in memory and a "
                                    "temporary folder. Everything is erased when you close COOPER QA."))
         self.body.addStretch(1)
+        self._env_rows = None
+        on_theme(self, lambda: self._env_rows and self.set_environment(self._env_rows))
         self.refresh()
 
     def set_environment(self, rows: list) -> None:
+        self._env_rows = rows
         while self.env_layout.count():
             item = self.env_layout.takeAt(0)
             if item.widget():
@@ -145,11 +149,7 @@ class DashboardPage(Page):
                 badge.setObjectName(name)
                 badge.style().unpolish(badge)
                 badge.style().polish(badge)
-            wanted = "primary" if i == current else ""
-            if button.objectName() != wanted:
-                button.setObjectName(wanted)
-                button.style().unpolish(button)
-                button.style().polish(button)
+            set_kind(button, "primary" if i == current else "")
         if a:
             self.ring.set(a.overall_score, f"Grade {grade(a.overall_score)}")
             sev = a.severity_counts()
