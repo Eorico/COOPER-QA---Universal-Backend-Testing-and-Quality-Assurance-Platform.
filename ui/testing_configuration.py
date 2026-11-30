@@ -96,6 +96,35 @@ class TestingConfigurationPage(Page):
         tl.addWidget(self.verify_tls)
         self.body.addWidget(target_card)
 
+        write_card, wl = card()
+        wl.addLayout(section_title("Write tests and access control", "cycle"))
+        wl.addWidget(banner("CRUD lifecycle, business workflow and data consistency tests create, update and delete "
+                            "records through the API. Only use a test environment. COOPER QA only changes records it "
+                            "created itself in this run and deletes them again afterwards.", warn=True))
+        self.allow_writes = QCheckBox("The target is a test environment: allow CRUD, workflow and data consistency tests")
+        self.allow_writes.toggled.connect(lambda _: self._sync())
+        wl.addWidget(self.allow_writes)
+        wform = QGridLayout()
+        wform.setHorizontalSpacing(12)
+        wform.setVerticalSpacing(8)
+        self.low_user = QLineEdit()
+        self.low_user.setPlaceholderText("second test account with fewer rights (for role and IDOR checks)")
+        self.low_pass = QLineEdit()
+        self.low_pass.setEchoMode(QLineEdit.Password)
+        self.low_pass.setPlaceholderText("its password")
+        self.expired = QLineEdit()
+        self.expired.setEchoMode(QLineEdit.Password)
+        self.expired.setPlaceholderText("optional: an expired token, to confirm expiry is enforced")
+        for i, (caption, widget) in enumerate((("Low-privilege user", self.low_user), ("Its password", self.low_pass),
+                                               ("Expired token", self.expired))):
+            wform.addWidget(label(caption, "muted"), i, 0)
+            wform.addWidget(widget, i, 1)
+        wform.setColumnStretch(1, 1)
+        wl.addLayout(wform)
+        self.custom_note = label("", "muted", wrap=True)
+        wl.addWidget(self.custom_note)
+        self.body.addWidget(write_card)
+
         pen_card, pl = card()
         pl.addLayout(section_title("Penetration testing authorization", "target"))
         pl.addWidget(banner("Only test systems you own or have written permission to test. Probing systems without "
@@ -179,6 +208,13 @@ class TestingConfigurationPage(Page):
                 notes.append("No base URL: " + ", ".join(live) + " will be reported as Not Tested.")
         if self.boxes["penetration"].isChecked() and not self.authorized.isChecked():
             notes.append("Penetration testing stays disabled until you confirm authorization.")
+        writes = [e.name for e in chosen if e.id in ("crud", "workflow", "consistency")]
+        if writes and not self.allow_writes.isChecked():
+            notes.append("Write tests (" + ", ".join(writes) + ") need the test-environment confirmation.")
+        n_api = sum(1 for r in self.main.api_requests if r.include_in_assessment)
+        n_code = sum(1 for t in self.main.custom_tests if t.valid and t.include)
+        self.custom_note.setText(f"Custom tests in the next run: {n_api} API check(s) from the API Client and "
+                                 f"{n_code} validated test file(s).")
         self.hint.setText("  ".join(notes))
         self.hint.setStyleSheet(f"color: {theme.AMBER};" if notes else "")
 
@@ -197,6 +233,15 @@ class TestingConfigurationPage(Page):
                 "permission to test it.", QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
             if answer != QMessageBox.Yes:
                 return
+        if self.allow_writes.isChecked() and url and any(e in engines for e in ("crud", "workflow", "consistency")):
+            answer = QMessageBox.question(
+                self, "Confirm test environment",
+                f"CRUD, workflow and data consistency tests will create, change and delete test records on:\n\n{url}\n\n"
+                "Confirm this is a test environment and not production.", QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+            if answer != QMessageBox.Yes:
+                return
+        api_page = self.main.pages.get("api")
+        custom_page = self.main.pages.get("custom")
         login = self.login_path.text().strip()
         config = RunConfig(
             engines=engines, target_url=url, verify_tls=self.verify_tls.isChecked(),
@@ -206,9 +251,14 @@ class TestingConfigurationPage(Page):
             auth_token=self.token.text().strip(), perf_users=self.users.value(), perf_duration=self.duration.value(),
             use_docker=self.use_docker.isChecked(), allow_network_install=self.net_install.isChecked(),
             online_lookup=self.online.isChecked(), run_zap=self.zap.isChecked() and self.authorized.isChecked(),
+            allow_writes=self.allow_writes.isChecked(), low_username=self.low_user.text().strip(),
+            low_password=self.low_pass.text(), expired_token=self.expired.text().strip(),
+            custom_api=[r for r in (api_page.included() if api_page else [])],
+            custom_code=custom_page.collect() if custom_page else [],
+            custom_env=dict(self.main.api_env),
         )
         self.main.start_assessment(config)
 
     def clear_secrets(self) -> None:
-        for field in (self.password, self.token, self.db_url, self.username):
+        for field in (self.password, self.token, self.db_url, self.username, self.low_user, self.low_pass, self.expired):
             field.clear()

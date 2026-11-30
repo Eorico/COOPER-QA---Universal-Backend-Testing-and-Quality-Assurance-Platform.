@@ -3,13 +3,15 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 import time
 import uuid
 
 from adapters.base_adapter import sample_path
 from core.models import EngineResult, Severity, Status
 from engines.base_engine import BaseEngine, EngineContext
-from engines.common import CODE, CS, JAVA, JS, PHP, PY, Rule, Target, all_endpoints, get_auth, get_target, run_rules, try_login
+from engines.common import (CODE, CS, JAVA, JS, PHP, PY, Rule, Target, all_endpoints, extract_token, get_auth,
+                            get_target, run_rules, try_login)
 
 STATIC_RULES = [
     Rule("auth.jwt-none", r"alg(?:orithm)?s?[\"']?\s*[:=]\s*\[?\s*[\"']none[\"']|verify_signature[\"']?\s*:\s*False|"
@@ -70,7 +72,8 @@ class AuthenticationEngine(BaseEngine):
     id = "authentication"
     name = "Authentication & Authorization Tester"
     category = "Authentication"
-    description = "Login mechanisms, JWT handling, sessions, password security, role checks and broken access control."
+    description = ("Login, JWT handling, sessions, password security, missing/invalid/expired/forged tokens, user roles "
+                   "and access to other users' records.")
 
     def run(self, ctx: EngineContext, result: EngineResult) -> None:
         ctx.log("Static analysis of authentication code...")
@@ -96,9 +99,139 @@ class AuthenticationEngine(BaseEngine):
         self._login(ctx, result, target)
         ctx.progress(80)
         self._tokens(ctx, result, target)
+        self._expired(ctx, result, target)
+        ctx.progress(88)
+        self._roles(ctx, result, target)
         result.metrics["HTTP requests sent"] = target.requests
-        result.limit("Horizontal access control (one user reading another user's records) needs two accounts and "
-                     "knowledge of the data model, and was not tested.")
+
+    # ------------------------------------------------------------------ expired tokens and roles
+    def _expired(self, ctx: EngineContext, result: EngineResult, target: Target) -> None:
+        token = ctx.config.expired_token.strip().removeprefix("Bearer ").strip()
+        probe = next((e for e in all_endpoints(ctx) if e.protected and e.method == "GET"), None)
+        if not token:
+            result.test("Expired tokens are rejected", Status.NOT_TESTED,
+                        "No expired token was supplied in Testing Configuration")
+            return
+        if not probe:
+            result.test("Expired tokens are rejected", Status.NOT_TESTED, "No protected GET endpoint is known")
+            return
+        decoded = decode_jwt(token)
+        if decoded and "exp" in decoded[1]:
+            try:
+                if float(decoded[1]["exp"]) > time.time():
+                    result.test("Expired tokens are rejected", Status.INCONCLUSIVE,
+                                "The supplied 'expired' token has not expired yet (its exp claim is in the future)")
+                    return
+            except (TypeError, ValueError):
+                pass
+        path = sample_path(probe.path)
+        resp = target.request("GET", path, headers={"Authorization": f"Bearer {token}"})
+        rejected = resp is None or resp.status_code in (401, 403)
+        result.test("Expired tokens are rejected", rejected,
+                    f"GET {probe.path} with the expired token -> {resp.status_code if resp is not None else 'no response'}",
+                    endpoint=f"GET {probe.path}", assertion="an expired token is refused", expected="401",
+                    actual=str(resp.status_code) if resp is not None else "no response",
+                    status_code=resp.status_code if resp is not None else None)
+        if not rejected:
+            result.add(Severity.CRITICAL, "Expired tokens are still accepted",
+                       f"An expired token was accepted on GET {probe.path}, so stolen tokens never stop working.",
+                       "Validate the exp claim (with a small clock skew) on every request.", probe.file, probe.line,
+                       rule="auth.expired")
+
+    def _roles(self, ctx: EngineContext, result: EngineResult, target: Target) -> None:
+        cfg = ctx.config
+        if not (cfg.low_username and cfg.low_password and cfg.auth_login_path):
+            result.test("Role restrictions (second account)", Status.NOT_TESTED,
+                        "Supply a second, low-privilege test account and the login path to test roles")
+            result.limit("Role and horizontal access checks need a second, low-privilege test account.")
+            return
+        resp, mode = try_login(target, cfg.auth_login_path, cfg.low_username, cfg.low_password)
+        low_token = ""
+        if resp is not None and mode:
+            try:
+                low_token = extract_token(resp.json())
+            except ValueError:
+                low_token = ""
+        low_cookies = resp.cookies if resp is not None and mode and len(resp.cookies) else None
+        if not (low_token or low_cookies):
+            result.test("Role restrictions (second account)", Status.INCONCLUSIVE, "Login with the second account failed")
+            return
+        low = {"Authorization": f"Bearer {low_token}"} if low_token else {}
+        admin = get_auth(ctx)
+        privileged = [e for e in all_endpoints(ctx) if e.method == "GET" and
+                      re.search(r"admin|manage|/users/?$|/roles|/permissions|settings|audit|stats|reports?/", e.path, re.I)][:12]
+        leaks = []
+        for e in privileged:
+            ctx.check()
+            path = sample_path(e.path)
+            as_low = target.request("GET", path, headers=low, cookies=low_cookies)
+            as_admin = target.request("GET", path, headers=admin.headers, cookies=admin.cookies) if admin.token or admin.cookies else None
+            if as_low is not None and as_low.status_code < 300 and (as_admin is None or as_admin.status_code < 300):
+                leaks.append((e, as_low.status_code))
+        if privileged:
+            result.test("Role restrictions on administrative endpoints", not leaks,
+                        f"{len(privileged)} administrative endpoint(s) requested with the low-privilege account, "
+                        f"{len(leaks)} answered with data")
+            for e, code in leaks[:6]:
+                result.add(Severity.HIGH, f"Low-privilege user can open GET {e.path}",
+                           f"The second (low-privilege) account received HTTP {code} on an administrative endpoint.",
+                           "Check role/permission guards on this route.", e.file, e.line, rule="auth.roles")
+        else:
+            result.test("Role restrictions on administrative endpoints", Status.NOT_TESTED,
+                        "No administrative-looking endpoint was discovered")
+        self._horizontal(ctx, result, target, low, low_cookies, admin)
+
+    def _horizontal(self, ctx, result: EngineResult, target: Target, low: dict, low_cookies, admin) -> None:
+        """Another user's record must not be readable, changeable or deletable (IDOR)."""
+        if not ctx.config.allow_writes:
+            result.test("Other users' records are protected (IDOR)", Status.NOT_TESTED,
+                        "Needs write tests to be allowed so a record can be created for the check")
+            return
+        from engines.crud_support import (Ledger, build_payload, extract_id, fallback_payload, find_resources,
+                                          run_marker, schema_for, send_json)
+        resources = [r for r in find_resources(all_endpoints(ctx)) if "read" in r.ops]
+        if not resources or not (admin.token or admin.cookies):
+            result.test("Other users' records are protected (IDOR)", Status.NOT_TESTED,
+                        "Needs a create/read resource and the main test account's credentials")
+            return
+        res = resources[0]
+        ledger = Ledger(target, admin.headers, admin.cookies)
+        try:
+            marker = run_marker()
+            doc, schema = schema_for(ctx, "POST", res.ops["create"].path)
+            payload = build_payload(doc, schema, marker) if schema else fallback_payload(res.name, marker)
+            resp = send_json(target, "POST", res.ops["create"].path, payload, admin.headers, admin.cookies)
+            rid = extract_id(resp, res.name) if resp is not None and resp.status_code in (200, 201) else None
+            if not ledger.add(res, rid, payload):
+                result.test("Other users' records are protected (IDOR)", Status.INCONCLUSIVE,
+                            "Could not create a record with the main account")
+                return
+            path = res.item_path(rid)
+            attempts = [("GET", None)]
+            if "update" in res.ops or "patch" in res.ops:
+                attempts.append(("PUT" if "update" in res.ops else "PATCH", payload))
+            if "delete" in res.ops:
+                attempts.append(("DELETE", None))
+            opened = []
+            for method, body in attempts:
+                if body is not None:
+                    r = send_json(target, method, path, body, low, low_cookies)
+                else:
+                    r = target.request(method, path, headers=low, cookies=low_cookies)
+                if r is not None and r.status_code < 300:
+                    opened.append(f"{method} -> {r.status_code}")
+            result.test("Other users' records are protected (IDOR)", not opened,
+                        f"Low-privilege account on {path}: " + (", ".join(opened) if opened else "all attempts refused"),
+                        endpoint=path, assertion="another user's record is refused (403/404)", expected="403 or 404",
+                        actual=", ".join(opened) or "refused")
+            if opened:
+                result.add(Severity.HIGH if any(o.startswith(("PUT", "PATCH", "DELETE")) for o in opened) else Severity.MEDIUM,
+                           f"Broken object-level authorization on {res.item}",
+                           "A second user could access a record owned by the first: " + ", ".join(opened) + ". "
+                           "Records may be intentionally shared; confirm this is expected.",
+                           "Check record ownership on every read, update and delete.", rule="auth.idor")
+        finally:
+            ledger.cleanup(result)
 
     # ------------------------------------------------------------------ static
     def _coverage(self, ctx: EngineContext, result: EngineResult) -> None:

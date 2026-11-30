@@ -14,12 +14,12 @@ from types import SimpleNamespace
 from typing import Optional
 
 from PyQt5.QtCore import QElapsedTimer, QPointF, QRectF, Qt, QTimer
-from PyQt5.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient
+from PyQt5.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PyQt5.QtWidgets import QFrame, QHBoxLayout, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
 from core.models import Status
 from engines import all_engines
-from ui import icons, theme
+from ui import icons, pixel, theme
 from ui.widgets import Page, card, chip, icon_label, label, on_theme, set_icon
 
 W = 1000.0
@@ -167,10 +167,8 @@ class FlowCanvas(QWidget):
         ad, sp = n["adapter"].rect, n["orchestrator"].rect
         path = QPainterPath(QPointF(ad.center().x(), ad.bottom()))
         mid_y = (ad.bottom() + sp.top()) / 2
-        path.lineTo(ad.center().x(), mid_y - 12)
-        path.quadTo(ad.center().x(), mid_y, ad.center().x() - 12, mid_y)
-        path.lineTo(sp.center().x() + 12, mid_y)
-        path.quadTo(sp.center().x(), mid_y, sp.center().x(), mid_y + 12)
+        path.lineTo(ad.center().x(), mid_y)
+        path.lineTo(sp.center().x(), mid_y)
         path.lineTo(sp.center().x(), sp.top())
         edges.append(("adapter", "orchestrator", path))
         for key in self.left:
@@ -182,10 +180,8 @@ class FlowCanvas(QWidget):
         sc = n["scoring"].rect
         path = QPainterPath(QPointF(sp.center().x(), sp.bottom()))
         mid_y = (sp.bottom() + sc.top()) / 2
-        path.lineTo(sp.center().x(), mid_y - 12)
-        path.quadTo(sp.center().x(), mid_y, sp.center().x() - 12, mid_y)
-        path.lineTo(sc.center().x() + 12, mid_y)
-        path.quadTo(sc.center().x(), mid_y, sc.center().x(), mid_y + 12)
+        path.lineTo(sp.center().x(), mid_y)
+        path.lineTo(sc.center().x(), mid_y)
         path.lineTo(sc.center().x(), sc.top())
         edges.append(("orchestrator", "scoring", path))
         for a, b in zip(BOTTOM_ROW, BOTTOM_ROW[1:]):
@@ -203,7 +199,6 @@ class FlowCanvas(QWidget):
     def paintEvent(self, _e) -> None:  # noqa: N802
         t = self._now()
         p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
         s, ox = self._transform()
         p.translate(ox, 0)
         p.scale(s, s)
@@ -218,26 +213,24 @@ class FlowCanvas(QWidget):
         p.end()
 
     def _zones(self, p: QPainter) -> None:
-        font = QFont("Segoe UI")
-        font.setPixelSize(11)
-        font.setBold(True)
-        font.setLetterSpacing(QFont.AbsoluteSpacing, 1.5)
+        font = pixel.font(14, bold=True)
+        font.setLetterSpacing(QFont.AbsoluteSpacing, 2)
         p.setFont(font)
         p.setPen(QColor(theme.MUTED))
         p.drawText(QRectF(0, self.mid_top - 34, SPINE_X - 70, 18), Qt.AlignLeft | Qt.AlignVCenter, "SOURCE CODE ANALYSIS")
         p.drawText(QRectF(SPINE_X + SPINE_W + 70, self.mid_top - 34, SPINE_X - 70, 18), Qt.AlignLeft | Qt.AlignVCenter,
                    "CONFIGURATION & LIVE CHECKS")
         if self.live_zone:
-            p.setPen(QPen(QColor(theme.YELLOW_DEEP), 1.6, Qt.DashLine))
+            p.setPen(QPen(QColor(theme.YELLOW_DEEP), 3, Qt.CustomDashLine, Qt.FlatCap))
+            pen = p.pen()
+            pen.setDashPattern([2, 2])
+            p.setPen(pen)
             tint = QColor(theme.YELLOW)
-            tint.setAlpha(22)
+            tint.setAlpha(26)
             p.setBrush(tint)
-            p.drawRoundedRect(self.live_zone, 14, 14)
+            p.drawRect(self.live_zone)
             p.setPen(QColor(theme.ACCENT))
-            small = QFont("Segoe UI")
-            small.setPixelSize(11)
-            small.setBold(True)
-            p.setFont(small)
+            p.setFont(pixel.font(14, bold=True))
             p.drawText(self.live_zone.adjusted(14, 0, -10, -7), Qt.AlignBottom | Qt.AlignLeft,
                        "NEEDS YOUR RUNNING APPLICATION")
 
@@ -249,9 +242,9 @@ class FlowCanvas(QWidget):
         if dim:
             base.setAlpha(70)
         p.setBrush(Qt.NoBrush)
-        p.setPen(QPen(QColor(0, 0, 0, 40), 6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.setPen(QPen(QColor(0, 0, 0, 120), 8, Qt.SolidLine, Qt.SquareCap, Qt.MiterJoin))
         p.drawPath(path)
-        p.setPen(QPen(QColor(theme.YELLOW) if active else base, 3.2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.setPen(QPen(QColor(theme.YELLOW) if active else base, 4, Qt.SolidLine, Qt.SquareCap, Qt.MiterJoin))
         p.drawPath(path)
         # arrow head at the end
         end = path.pointAtPercent(1.0)
@@ -280,21 +273,24 @@ class FlowCanvas(QWidget):
                 if 0 <= f <= 1:
                     pt = path.pointAtPercent(1 - f if inbound else f)
                     col = QColor(getattr(theme, _status_tone(target.status))) if inbound else QColor(theme.YELLOW)
-                    p.setPen(QPen(QColor("#000"), 1.5))
+                    p.setPen(QPen(QColor("#000"), 2))
                     p.setBrush(col)
-                    p.drawEllipse(pt, 7, 7)
+                    p.drawRect(QRectF(round(pt.x()) - 7, round(pt.y()) - 7, 14, 14))
 
     def _dot(self, p: QPainter, pt: QPointF, r: float, active: bool) -> None:
+        """Data packet: a small square pixel block."""
+        size = round(r * 1.6)
+        box = QRectF(round(pt.x() - size / 2), round(pt.y() - size / 2), size, size)
+        p.save()
+        p.setRenderHint(QPainter.Antialiasing, False)
         if active:
-            glow = QRadialGradient(pt, r * 2.6)
-            glow.setColorAt(0, QColor(255, 201, 31, 160))
-            glow.setColorAt(1, QColor(255, 201, 31, 0))
             p.setPen(Qt.NoPen)
-            p.setBrush(glow)
-            p.drawEllipse(pt, r * 2.6, r * 2.6)
-        p.setPen(QPen(QColor("#1a1200"), 1.2))
+            p.setBrush(QColor(255, 201, 31, 90))
+            p.drawRect(box.adjusted(-4, -4, 4, 4))
+        p.setPen(QPen(QColor("#000000"), 2))
         p.setBrush(QColor(theme.YELLOW))
-        p.drawEllipse(pt, r, r)
+        p.drawRect(box)
+        p.restore()
 
     def _node(self, p: QPainter, n: Node, t: float) -> None:
         r = n.rect
@@ -304,58 +300,29 @@ class FlowCanvas(QWidget):
         p.save()
         if dim:
             p.setOpacity(0.42)
-        if n.state == "running":
-            pulse = 0.5 + 0.5 * math.sin(t * 6)
-            glow = QColor(255, 201, 31, int(70 + 90 * pulse))
-            p.setPen(QPen(glow, 9))
-            p.setBrush(Qt.NoBrush)
-            p.drawRoundedRect(r.adjusted(-3, -3, 3, 3), 14, 14)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(0, 0, 0, 70 if not theme.is_dark() else 140))
-        p.drawRoundedRect(r.translated(0, 4), 12, 12)
-        g = QLinearGradient(0, r.top(), 0, r.bottom())
-        if platform:
-            g.setColorAt(0, QColor("#3a3a3a"))
-            g.setColorAt(0.5, QColor("#1c1c1c"))
-            g.setColorAt(1, QColor("#080808"))
-            edge = QColor(theme.YELLOW) if (hovered or selected) else QColor("#000000")
-        else:
-            g.setColorAt(0, QColor(theme.CARD_TOP))
-            g.setColorAt(1, QColor(theme.CARD_BOTTOM))
-            edge = QColor(theme.YELLOW_DEEP) if (hovered or selected) else QColor(theme.BORDER)
-        p.setPen(QPen(edge, 2.2 if (hovered or selected) else 1.2))
-        p.setBrush(g)
-        p.drawRoundedRect(r, 12, 12)
-        if n.engine and n.state == "done":
-            tone = QColor(getattr(theme, _status_tone(n.status)))
-            strip = QPainterPath()
-            strip.addRoundedRect(QRectF(r.left(), r.top(), 9, r.height()), 4, 4)
-            clip = QPainterPath()
-            clip.addRoundedRect(r, 12, 12)
+        if n.state == "running" and int(t * 4) % 2 == 0:
             p.setPen(Qt.NoPen)
-            p.setBrush(tone)
-            p.drawPath(strip.intersected(clip))
-        # icon badge
-        badge = QRectF(r.left() + 14, r.center().y() - 20, 40, 40)
-        bg = QRadialGradient(badge.center() + QPointF(0, -8), 30)
-        bg.setColorAt(0, QColor("#fff6c4"))
-        bg.setColorAt(0.6, QColor("#ffd23d"))
-        bg.setColorAt(1, QColor("#e0a000"))
-        p.setPen(QPen(QColor("#1a1200"), 1.4))
-        p.setBrush(bg)
-        p.drawEllipse(badge)
-        icons.paint(p, n.icon, badge.adjusted(9, 9, -9, -9), "#111111", 2.2)
+            p.setBrush(QColor(255, 201, 31, 150))
+            p.drawPath(pixel.notched(r.adjusted(-6, -6, 6, 6), 4))
+        fill = QColor("#141414") if platform else QColor(theme.CARD_TOP)
+        border = QColor(theme.YELLOW) if (hovered or selected) else QColor("#000000")
+        pixel.panel(p, r, fill, border, QColor(0, 0, 0, 160), step=4, width=3 if (hovered or selected) else 2)
+        p.setRenderHint(QPainter.Antialiasing, False)
+        if n.engine and n.state == "done":
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(getattr(theme, _status_tone(n.status))))
+            p.drawRect(QRectF(r.left() + 3, r.top() + 10, 7, r.height() - 20))
+        # icon tile
+        badge = QRectF(r.left() + 16, r.center().y() - 20, 40, 40)
+        pixel.panel(p, badge, theme.YELLOW, "#000000", None, step=3, width=2)
+        icons.paint(p, n.icon, badge.adjusted(8, 8, -8, -8), "#111111", px=2)
         text_x = badge.right() + 12
-        title = QFont("Segoe UI")
-        title.setPixelSize(14)
-        title.setBold(True)
-        p.setFont(title)
+        width = int(r.right() - text_x - 10)
+        p.setFont(pixel.font(17, bold=True))
         p.setPen(QColor(theme.YELLOW) if platform else QColor(theme.TEXT))
-        p.drawText(QRectF(text_x, r.top() + 12, r.right() - text_x - 10, 22), Qt.AlignLeft | Qt.AlignVCenter,
-                   p.fontMetrics().elidedText(n.title, Qt.ElideRight, int(r.right() - text_x - 10)))
-        sub = QFont("Segoe UI")
-        sub.setPixelSize(12)
-        p.setFont(sub)
+        p.drawText(QRectF(text_x, r.top() + 10, width, 24), Qt.AlignLeft | Qt.AlignVCenter,
+                   p.fontMetrics().elidedText(n.title, Qt.ElideRight, width))
+        p.setFont(pixel.font(14))
         p.setPen(QColor("#c9c1a6") if platform else QColor(theme.MUTED))
         text = n.subtitle
         if n.engine:
@@ -363,69 +330,65 @@ class FlowCanvas(QWidget):
                 text = f"{n.status.value if n.status else 'Done'}" + ("" if n.score is None else f" · {n.score:.0f}/100")
                 p.setPen(QColor(getattr(theme, _status_tone(n.status))))
             elif n.state in STATE_TEXT and n.state != "idle":
-                text = STATE_TEXT[n.state]
+                text = STATE_TEXT[n.state] + ("." * (int(t * 3) % 4) if n.state == "running" else "")
                 if n.state == "running":
                     p.setPen(QColor(theme.ACCENT))
-        p.drawText(QRectF(text_x, r.top() + 36, r.right() - text_x - 10, 20), Qt.AlignLeft | Qt.AlignVCenter,
-                   p.fontMetrics().elidedText(text, Qt.ElideRight, int(r.right() - text_x - 10)))
+        p.drawText(QRectF(text_x, r.top() + 36, width, 22), Qt.AlignLeft | Qt.AlignVCenter,
+                   p.fontMetrics().elidedText(text, Qt.ElideRight, width))
         if n.state == "running":
-            c = QPointF(r.right() - 20, r.top() + 18)
-            p.setPen(QPen(QColor(theme.YELLOW_DEEP), 3, Qt.SolidLine, Qt.RoundCap))
-            p.setBrush(Qt.NoBrush)
-            p.drawArc(QRectF(c.x() - 8, c.y() - 8, 16, 16), int(-t * 360 * 16) % (360 * 16), 260 * 16)
+            c = QPointF(r.right() - 20, r.top() + 16)
+            p.setPen(Qt.NoPen)
+            for k in range(4):
+                on = (int(t * 8) % 4) == k
+                p.setBrush(QColor(theme.YELLOW_DEEP) if on else QColor(theme.BORDER))
+                dx, dy = ((-4, -4), (2, -4), (2, 2), (-4, 2))[k]
+                p.drawRect(QRectF(c.x() + dx, c.y() + dy, 5, 5))
         p.restore()
 
     def _spine(self, p: QPainter, n: Node, t: float) -> None:
         r = n.rect
         selected = self.selected == n.key or self.hover == n.key
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(0, 0, 0, 90))
-        p.drawRoundedRect(r.translated(0, 5), 18, 18)
-        g = QLinearGradient(r.left(), 0, r.right(), 0)
-        g.setColorAt(0, QColor("#3c3c3c"))
-        g.setColorAt(0.18, QColor("#1e1e1e"))
-        g.setColorAt(0.82, QColor("#0c0c0c"))
-        g.setColorAt(1, QColor("#000000"))
-        p.setPen(QPen(QColor(theme.YELLOW) if selected else QColor("#000"), 2.4))
-        p.setBrush(g)
-        p.drawRoundedRect(r, 18, 18)
-        # yellow hazard trim
-        p.setPen(QPen(QColor(theme.YELLOW), 4))
-        p.drawLine(QPointF(r.left() + 16, r.top() + 10), QPointF(r.right() - 16, r.top() + 10))
-        p.drawLine(QPointF(r.left() + 16, r.bottom() - 10), QPointF(r.right() - 16, r.bottom() - 10))
-        # moving conveyor ticks
-        p.setPen(QPen(QColor(255, 201, 31, 60), 2))
+        pixel.panel(p, r, "#101010", theme.YELLOW if selected else "#000000", QColor(0, 0, 0, 170), step=6, width=3)
+        p.save()
+        p.setRenderHint(QPainter.Antialiasing, False)
+        # hazard stripes top and bottom
+        for y in (r.top() + 8, r.bottom() - 20):
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(theme.YELLOW))
+            p.drawRect(QRectF(r.left() + 12, y, r.width() - 24, 12))
+            p.setBrush(QColor("#000000"))
+            x = r.left() + 12 + ((t * 20) % 16) - 16
+            while x < r.right() - 12:
+                stripe = QPainterPath(QPointF(max(x, r.left() + 12), y + 12))
+                stripe.lineTo(QPointF(max(x + 6, r.left() + 12), y + 12))
+                stripe.lineTo(QPointF(min(x + 12, r.right() - 12), y))
+                stripe.lineTo(QPointF(min(x + 6, r.right() - 12), y))
+                stripe.closeSubpath()
+                p.drawPath(stripe)
+                x += 16
+        # moving conveyor rungs
+        p.setBrush(QColor(255, 201, 31, 70))
         step = 22.0
         off = (t * (60 if self.running else 18)) % step
-        y = r.top() + 24 + off
-        while y < r.bottom() - 20:
-            p.drawLine(QPointF(r.left() + 30, y), QPointF(r.right() - 30, y))
+        y = r.top() + 30 + off
+        while y < r.bottom() - 28:
+            p.drawRect(QRectF(r.left() + 26, round(y), r.width() - 52, 3))
             y += step
-        badge = QRectF(r.center().x() - 30, r.center().y() - 64, 60, 60)
-        bg = QRadialGradient(badge.center() + QPointF(0, -10), 42)
-        bg.setColorAt(0, QColor("#fff6c4"))
-        bg.setColorAt(0.6, QColor("#ffd23d"))
-        bg.setColorAt(1, QColor("#e0a000"))
-        p.setPen(QPen(QColor("#000"), 2))
-        p.setBrush(bg)
-        p.drawEllipse(badge)
-        icons.paint(p, n.icon, badge.adjusted(14, 14, -14, -14), "#111111", 2.4)
-        f = QFont("Segoe UI")
-        f.setPixelSize(15)
-        f.setBold(True)
-        p.setFont(f)
+        badge = QRectF(r.center().x() - 30, r.center().y() - 66, 60, 60)
+        pixel.panel(p, badge, theme.YELLOW, "#000000", None, step=4, width=3)
+        icons.paint(p, n.icon, badge.adjusted(12, 12, -12, -12), "#111111", px=3)
+        p.setFont(pixel.font(18, bold=True))
         p.setPen(QColor(theme.YELLOW))
-        p.drawText(QRectF(r.left(), r.center().y() + 4, r.width(), 40), Qt.AlignHCenter | Qt.AlignTop, "Test\nOrchestrator")
-        f.setPixelSize(11)
-        f.setBold(False)
-        p.setFont(f)
-        p.setPen(QColor("#c9c1a6"))
+        p.drawText(QRectF(r.left(), r.center().y() + 2, r.width(), 44), Qt.AlignHCenter | Qt.AlignTop, "Test\nOrchestrator")
         status = self.page.status_text()
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(0, 0, 0, 200))
-        p.drawRoundedRect(QRectF(r.left() + 8, r.center().y() + 46, r.width() - 16, 38), 8, 8)
+        box = QRectF(r.left() + 8, r.center().y() + 50, r.width() - 16, 40)
+        p.setPen(QPen(QColor("#3a3a3a"), 2))
+        p.setBrush(QColor("#000000"))
+        p.drawRect(box)
+        p.setFont(pixel.font(14))
         p.setPen(QColor("#e8e1c6"))
-        p.drawText(QRectF(r.left() + 6, r.center().y() + 50, r.width() - 12, 36), Qt.AlignHCenter | Qt.AlignTop | Qt.TextWordWrap, status)
+        p.drawText(box.adjusted(4, 2, -4, -2), Qt.AlignCenter | Qt.TextWordWrap, status)
+        p.restore()
 
     # ------------------------------------------------------------------ interaction
     def _hit(self, pos) -> Optional[str]:
@@ -511,10 +474,10 @@ class FlowGraphPage(Page):
         lay = QHBoxLayout(w)
         lay.setContentsMargins(0, 0, 6, 0)
         lay.setSpacing(5)
-        dot = label("●")
+        dot = label("•")
 
         def paint() -> None:
-            dot.setStyleSheet(f"color: {getattr(theme, tone)}; font-size: 12pt;")
+            dot.setStyleSheet(f"color: {getattr(theme, tone)}; font-size: 20pt; font-weight: 700;")
         paint()
         on_theme(dot, paint)
         lay.addWidget(dot)

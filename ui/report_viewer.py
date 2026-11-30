@@ -18,7 +18,8 @@ from ui.widgets import Page, ScoreRing, banner, card, chip, drop_shadow, label, 
 
 SECTION = re.compile(r'<a name="(s\d+)"></a>.*?font-weight:bold; color:#121212;">(.*?)</span>', re.S)
 SECTION_ICONS = {"Project": "folder", "Overall result": "gauge", "Summary": "chart", "Module details": "flow",
-                 "Failed checks": "x", "Recommendations": "check", "Testing limitations": "info"}
+                 "Failed checks": "x", "Failure diagnosis": "search", "Recommendations": "check",
+                 "Testing limitations": "info"}
 
 
 class ReportViewerPage(Page):

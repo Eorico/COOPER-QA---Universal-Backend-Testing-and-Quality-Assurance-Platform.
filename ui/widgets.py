@@ -2,11 +2,11 @@
 from __future__ import annotations
 
 from PyQt5.QtCore import QPointF, QRectF, QSize, Qt
-from PyQt5.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient
+from PyQt5.QtGui import QColor, QPainter, QPainterPath, QPen
 from PyQt5.QtWidgets import (QAbstractButton, QFrame, QGraphicsDropShadowEffect, QHBoxLayout, QLabel, QScrollArea,
                              QSizePolicy, QTableWidgetItem, QVBoxLayout, QWidget)
 
-from ui import icons, theme
+from ui import icons, pixel, theme
 
 
 # ---------------------------------------------------------------------- theme helpers
@@ -145,10 +145,11 @@ class Page(QWidget):
             outer.addWidget(host)
 
 
-def drop_shadow(widget: QWidget, blur: int = 18, offset: int = 4, alpha: int = 70) -> None:
+def drop_shadow(widget: QWidget, blur: int = 0, offset: int = 6, alpha: int = 200) -> None:
+    """Hard pixel shadow (no blur) offset down and to the right."""
     effect = QGraphicsDropShadowEffect(widget)
-    effect.setBlurRadius(blur)
-    effect.setOffset(0, offset)
+    effect.setBlurRadius(0)
+    effect.setOffset(offset, offset)
     effect.setColor(QColor(0, 0, 0, alpha))
     widget.setGraphicsEffect(effect)
 
@@ -176,7 +177,6 @@ class StatCard(QFrame):
         text.addWidget(self.value)
         text.addWidget(label(caption, "statLabel", wrap=True))
         layout.addLayout(text, 1)
-        drop_shadow(self, 14, 3, 55)
         self._restyle()
         on_theme(self, self._restyle)
 
@@ -186,8 +186,8 @@ class StatCard(QFrame):
         if self.icon_name:
             tint = QColor(color)
             rgb = f"{tint.red()},{tint.green()},{tint.blue()}"
-            self.badge.setStyleSheet(f"background: rgba({rgb},38); border: 1px solid rgba({rgb},110); border-radius: 20px;")
-            self.badge.setPixmap(icons.pixmap(self.icon_name, color, 22))
+            self.badge.setStyleSheet(f"background: rgba({rgb},40); border: 2px solid {color};")
+            self.badge.setPixmap(icons.pixmap(self.icon_name, color, 24))
 
     def set(self, value) -> None:
         self.value.setText(str(value))
@@ -208,45 +208,62 @@ class ScoreRing(QWidget):
         self.update()
 
     def paintEvent(self, _event) -> None:  # noqa: N802 - Qt naming
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
         w = self.width()
-        outer = QRectF(2, 2, w - 4, w - 4)
-        bezel = QLinearGradient(0, 0, 0, w)
-        bezel.setColorAt(0, QColor("#6a6a6a"))
-        bezel.setColorAt(0.5, QColor("#1c1c1c"))
-        bezel.setColorAt(1, QColor("#000000"))
-        p.setPen(QPen(QColor("#000000"), 1))
-        p.setBrush(bezel)
-        p.drawEllipse(outer)
-        rim = max(6, w // 22)
-        face_rect = outer.adjusted(rim, rim, -rim, -rim)
-        face = QRadialGradient(QPointF(w / 2, w * 0.38), w * 0.62)
-        face.setColorAt(0, QColor(theme.DIAL_TOP))
-        face.setColorAt(1, QColor(theme.DIAL_BOTTOM))
-        p.setPen(QPen(QColor("#000000"), 1))
-        p.setBrush(face)
-        p.drawEllipse(face_rect)
-        thickness = max(8, w // 13)
-        inset = thickness / 2 + 5
-        arc = face_rect.adjusted(inset, inset, -inset, -inset)
-        p.setBrush(Qt.NoBrush)
-        p.setPen(QPen(QColor(theme.DIAL_TRACK), thickness, Qt.SolidLine, Qt.RoundCap))
-        p.drawArc(arc, 0, 360 * 16)
-        if self.score is not None:
-            p.setPen(QPen(QColor(theme.score_color(self.score)), thickness, Qt.SolidLine, Qt.RoundCap))
-            p.drawArc(arc, 90 * 16, int(-360 * 16 * max(0.0, min(100.0, self.score)) / 100))
+        px = 3 if w >= 120 else 2
+        art = w // px
+        img = ring_image(art, self.score, theme.MODE)
+        p = QPainter(self)
+        pixel.blit(p, img, QRectF((w - art * px) / 2, (w - art * px) / 2, art * px, art * px))
         p.setPen(QColor(theme.TEXT))
-        font = QFont("Segoe UI", max(12, w // 6))
-        font.setBold(True)
-        p.setFont(font)
+        p.setFont(pixel.font(max(16, w // 4), bold=True))
         text = "–" if self.score is None else f"{self.score:.0f}"
-        p.drawText(arc.adjusted(0, -8 if self.caption else 0, 0, 0), Qt.AlignCenter, text)
+        inner = QRectF(0, 0, w, w)
+        p.drawText(inner.adjusted(0, -10 if self.caption else 0, 0, 0), Qt.AlignCenter, text)
         if self.caption:
             p.setPen(QColor(theme.MUTED))
-            p.setFont(QFont("Segoe UI", max(7, w // 17)))
-            p.drawText(arc.adjusted(0, w // 4, 0, 0), Qt.AlignCenter, self.caption)
+            p.setFont(pixel.font(max(10, w // 12)))
+            p.drawText(inner.adjusted(0, w // 4, 0, 0), Qt.AlignCenter, self.caption)
         p.end()
+
+
+def ring_image(art: int, score, _mode: str, parts=None):
+    """Pixel gauge: black bezel, dial face, segmented track and a coloured arc (or donut ``parts``)."""
+    def paint(p: QPainter) -> None:
+        r = QRectF(0.5, 0.5, art - 1, art - 1)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#000000"))
+        p.drawEllipse(r)
+        rim = max(2.0, art / 16)
+        face = r.adjusted(rim, rim, -rim, -rim)
+        p.setBrush(QColor(theme.DIAL_TOP))
+        p.drawEllipse(face)
+        thick = max(3.0, art / 8)
+        arc = face.adjusted(thick / 2 + 1.5, thick / 2 + 1.5, -thick / 2 - 1.5, -thick / 2 - 1.5)
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor(theme.DIAL_TRACK), thick, Qt.SolidLine, Qt.FlatCap))
+        p.drawArc(arc, 0, 360 * 16)
+        if parts:
+            total = sum(c for _, c, _ in parts)
+            start = 90 * 16
+            for _, count, color in parts:
+                if count and total:
+                    span = -max(16, int(360 * 16 * count / total))
+                    p.setPen(QPen(QColor(getattr(theme, color, color)), thick, Qt.SolidLine, Qt.FlatCap))
+                    p.drawArc(arc, start, span)
+                    start += span
+        elif score is not None:
+            p.setPen(QPen(QColor(theme.score_color(score)), thick, Qt.SolidLine, Qt.FlatCap))
+            p.drawArc(arc, 90 * 16, int(-360 * 16 * max(0.0, min(100.0, score)) / 100))
+        # notches every 10%
+        p.setPen(QPen(QColor(theme.DIAL_TOP), 1))
+        import math
+        c = arc.center()
+        for k in range(10):
+            a = math.radians(90 - 36 * k)
+            r1, r2 = arc.width() / 2 - thick / 2, arc.width() / 2 + thick / 2
+            p.drawLine(QPointF(c.x() + r1 * math.cos(a), c.y() - r1 * math.sin(a)),
+                       QPointF(c.x() + r2 * math.cos(a), c.y() - r2 * math.sin(a)))
+    return pixel.render(art, art, paint, levels=256)
 
 
 def banner(text: str, warn: bool = False, icon_name: str = "") -> QFrame:
@@ -285,42 +302,21 @@ class SeverityBars(QWidget):
         if not self.rows:
             return
         p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
         n = len(self.rows)
-        row_h = min(32.0, self.height() / n)
+        row_h = min(34.0, self.height() / n)
         top = (self.height() - row_h * n) / 2
         peak = max(1, max(c for _, c, _ in self.rows))
-        name_w, num_w = 76, 34
-        font = QFont("Segoe UI", 9)
-        bold = QFont("Segoe UI", 10)
-        bold.setBold(True)
+        name_w, num_w = 82, 38
         for i, (name, count, color) in enumerate(self.rows):
             col = _color(color)
             y = top + i * row_h
             mid = y + row_h / 2
-            p.setFont(font)
+            p.setFont(pixel.font(15))
             p.setPen(QColor(theme.TEXT))
             p.drawText(QRectF(0, y, name_w, row_h), Qt.AlignVCenter | Qt.AlignLeft, name)
-            groove = QRectF(name_w, mid - 7, self.width() - name_w - num_w - 6, 14)
-            g = QLinearGradient(0, groove.top(), 0, groove.bottom())
-            g.setColorAt(0, QColor(0, 0, 0, 110 if theme.is_dark() else 45))
-            g.setColorAt(1, QColor(255, 255, 255, 12 if theme.is_dark() else 140))
-            p.setPen(QPen(QColor(0, 0, 0, 70), 1))
-            p.setBrush(g)
-            p.drawRoundedRect(groove, 7, 7)
-            if count:
-                fill = QRectF(groove.left() + 1, groove.top() + 1,
-                              max(12.0, (groove.width() - 2) * count / peak), groove.height() - 2)
-                fg = QLinearGradient(0, fill.top(), 0, fill.bottom())
-                fg.setColorAt(0, col.lighter(140))
-                fg.setColorAt(0.5, col)
-                fg.setColorAt(1, col.darker(130))
-                p.setPen(Qt.NoPen)
-                p.setBrush(fg)
-                p.drawRoundedRect(fill, 6, 6)
-                p.setBrush(QColor(255, 255, 255, 70))
-                p.drawRoundedRect(QRectF(fill.left() + 3, fill.top() + 1.5, max(0.0, fill.width() - 6), 3.5), 2, 2)
-            p.setFont(bold)
+            bar = QRectF(name_w, mid - 9, self.width() - name_w - num_w - 8, 18)
+            pixel.blocks(p, bar, count / peak if count else 0, col, theme.TRACK, block=9, gap=2)
+            p.setFont(pixel.font(17, bold=True))
             p.setPen(col if count else QColor(theme.MUTED))
             p.drawText(QRectF(self.width() - num_w, y, num_w, row_h), Qt.AlignVCenter | Qt.AlignRight, str(count))
         p.end()
@@ -342,69 +338,39 @@ class Donut(QWidget):
 
     def paintEvent(self, _event) -> None:  # noqa: N802
         p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
         d = min(self.ring, self.height() - 4)
-        rect = QRectF(2, (self.height() - d) / 2, d, d)
-        thick = d * 0.17
-        arc = rect.adjusted(thick / 2, thick / 2, -thick / 2, -thick / 2)
-        p.setPen(QPen(QColor(theme.DIAL_TRACK), thick))
-        p.setBrush(Qt.NoBrush)
-        p.drawEllipse(arc)
+        px = 3
+        art = int(d // px)
+        rect = QRectF(2, (self.height() - art * px) / 2, art * px, art * px)
+        pixel.blit(p, ring_image(art, None, theme.MODE, self.parts), rect)
         total = sum(c for _, c, _ in self.parts)
-        start = 90 * 16
-        for _, count, color in self.parts:
-            if not count or not total:
-                continue
-            span = -max(16, int(360 * 16 * count / total))
-            p.setPen(QPen(_color(color), thick, Qt.SolidLine, Qt.FlatCap))
-            p.drawArc(arc, start, span)
-            start += span
         p.setPen(QColor(theme.TEXT))
-        f = QFont("Segoe UI", max(10, int(d / 7)))
-        f.setBold(True)
-        p.setFont(f)
-        p.drawText(arc.adjusted(0, -10, 0, -10), Qt.AlignCenter, str(total))
+        p.setFont(pixel.font(max(18, int(d / 5)), bold=True))
+        p.drawText(rect.adjusted(0, -10, 0, -10), Qt.AlignCenter, str(total))
         p.setPen(QColor(theme.MUTED))
-        p.setFont(QFont("Segoe UI", 8))
-        p.drawText(arc.adjusted(0, d * 0.24, 0, 0), Qt.AlignCenter, self.unit)
+        p.setFont(pixel.font(12))
+        p.drawText(rect.adjusted(0, d * 0.26, 0, 0), Qt.AlignCenter, self.unit)
         x = rect.right() + 18
-        line = 20
+        line = 22
         y = (self.height() - line * len(self.parts)) / 2
-        p.setFont(QFont("Segoe UI", 9))
+        p.setFont(pixel.font(15))
         for name, count, color in self.parts:
-            p.setPen(Qt.NoPen)
+            p.setPen(QPen(QColor("#000000"), 2))
             p.setBrush(_color(color))
-            p.drawRoundedRect(QRectF(x, y + 5, 10, 10), 3, 3)
+            p.drawRect(QRectF(x, y + 5, 11, 11))
             p.setPen(QColor(theme.TEXT))
-            p.drawText(QRectF(x + 16, y, 200, line), Qt.AlignVCenter, name)
+            p.drawText(QRectF(x + 18, y, 200, line), Qt.AlignVCenter, name)
             p.setPen(QColor(theme.MUTED))
-            p.drawText(QRectF(x + 16, y, self.width() - x - 18, line), Qt.AlignVCenter | Qt.AlignRight, str(count))
+            p.drawText(QRectF(x + 18, y, self.width() - x - 20, line), Qt.AlignVCenter | Qt.AlignRight, str(count))
             y += line
         p.end()
 
 
 def paint_meter(p: QPainter, r: QRectF, score) -> None:
-    """Inset groove with a glossy fill coloured by score."""
-    p.save()
-    p.setRenderHint(QPainter.Antialiasing)
-    rad = r.height() / 2
-    g = QLinearGradient(0, r.top(), 0, r.bottom())
-    g.setColorAt(0, QColor(0, 0, 0, 120 if theme.is_dark() else 50))
-    g.setColorAt(1, QColor(255, 255, 255, 12 if theme.is_dark() else 140))
-    p.setPen(QPen(QColor(0, 0, 0, 60), 1))
-    p.setBrush(g)
-    p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), rad, rad)
-    if score is not None:
-        col = QColor(theme.score_color(score))
-        w = max(r.height() - 2, (r.width() - 2) * max(0.0, min(100.0, score)) / 100)
-        fill = QRectF(r.left() + 1, r.top() + 1, w, r.height() - 2)
-        fg = QLinearGradient(0, fill.top(), 0, fill.bottom())
-        fg.setColorAt(0, col.lighter(135))
-        fg.setColorAt(1, col.darker(120))
-        p.setPen(Qt.NoPen)
-        p.setBrush(fg)
-        p.drawRoundedRect(fill, max(0.0, rad - 1), max(0.0, rad - 1))
-    p.restore()
+    """Segmented pixel bar coloured by score."""
+    color = theme.score_color(score) if score is not None else theme.GREY
+    pixel.blocks(p, r, (score or 0) / 100 if score is not None else 0, color, theme.TRACK,
+                 block=max(4.0, r.height() - 2), gap=2)
 
 
 class Meter(QWidget):
@@ -426,6 +392,5 @@ class Meter(QWidget):
 
 
 def pill_path(rect: QRectF) -> QPainterPath:
-    path = QPainterPath()
-    path.addRoundedRect(rect, rect.height() / 2, rect.height() / 2)
-    return path
+    """Tag shape with stepped pixel corners."""
+    return pixel.notched(rect, 2)

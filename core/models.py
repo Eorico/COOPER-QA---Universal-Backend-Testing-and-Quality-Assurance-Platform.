@@ -36,6 +36,10 @@ CATEGORIES = [
     "Database Connectivity",
     "Layer Quality",
     "Performance",
+    "CRUD Lifecycle",
+    "Business Workflows",
+    "Data Consistency",
+    "Custom Tests",
 ]
 
 LAYERS = [
@@ -78,6 +82,8 @@ class TestCase:
     status: Status
     detail: str = ""
     duration_ms: float = 0.0
+    # Structured context for failure diagnosis: endpoint, assertion, expected, actual, status_code, body
+    context: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -100,10 +106,11 @@ class EngineResult:
         self.findings.append(f)
         return f
 
-    def test(self, name: str, status: "Status | bool", detail: str = "", duration_ms: float = 0.0) -> TestCase:
+    def test(self, name: str, status: "Status | bool", detail: str = "", duration_ms: float = 0.0,
+             **context: Any) -> TestCase:
         if isinstance(status, bool):
             status = Status.PASSED if status else Status.FAILED
-        t = TestCase(name, status, detail, duration_ms)
+        t = TestCase(name, status, detail, duration_ms, {k: v for k, v in context.items() if v not in (None, "")})
         self.tests.append(t)
         return t
 
@@ -206,12 +213,24 @@ class RunConfig:
     allow_network_install: bool = True
     online_lookup: bool = True
     run_zap: bool = False
+    # Write tests (CRUD, workflows, data consistency) only run with this explicit confirmation, and only touch
+    # records COOPER QA created itself during the run.
+    allow_writes: bool = False
+    low_username: str = ""          # second, low-privilege test account for role checks
+    low_password: str = ""
+    expired_token: str = ""         # optional expired token to confirm expiry is enforced
+    custom_api: list = field(default_factory=list)    # core.http_client.ApiRequest marked for the assessment
+    custom_code: list = field(default_factory=list)   # core.custom_tests.CustomCodeTest that passed validation
+    custom_env: dict = field(default_factory=dict)    # API Client variables for the custom API checks
 
     def wipe_secrets(self) -> None:
         self.db_url = ""
         self.auth_username = ""
         self.auth_password = ""
         self.auth_token = ""
+        self.low_username = ""
+        self.low_password = ""
+        self.expired_token = ""
 
 
 @dataclass

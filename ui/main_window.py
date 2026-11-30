@@ -23,6 +23,8 @@ from ui.mascot import CatMascot, logo_pixmap
 from ui.widgets import label
 from ui.workers import AssessmentWorker, EnvironmentWorker, ProjectLoadWorker
 from ui.workshop import WorkshopPage
+from ui.api_client import ApiClientPage
+from ui.custom_tests_page import CustomTestsPage
 from utils.cleanup import CleanupRegistry
 
 SECURITY_ENGINES = {"vulnerability", "security", "penetration", "authentication"}
@@ -34,14 +36,18 @@ NAV_TIPS = {
     "progress": "Step 3: watch the tests run. You can cancel safely.",
     "results": "Step 4: scores, findings and how to fix them.",
     "report": "Step 5: preview the report and save it where you want.",
+    "api": "Send requests to your API like Postman: params, headers, body, auth, tests and variables.",
+    "custom": "Add your own validated test files and API checks to the assessment.",
     "flow": "How the testing modules work together to check your backend.",
     "workshop": "Cooper's workshop: one cat worker per testing module, live while tests run.",
 }
 NAV = [("dashboard", "Dashboard"), ("project", "Project Selection"), ("config", "Testing Configuration"),
        ("progress", "Testing Progress"), ("results", "Results Dashboard"), ("report", "Report Viewer"),
-       ("flow", "Testing Flow"), ("workshop", "Cat Workshop")]
+       ("api", "API Client"), ("custom", "Custom Tests"), ("flow", "Testing Flow"), ("workshop", "Cat Workshop")]
 NAV_ICONS = {"dashboard": "dashboard", "project": "folder", "config": "sliders", "progress": "pulse",
-             "results": "chart", "report": "document", "flow": "flow", "workshop": "cat"}
+             "results": "chart", "report": "document", "flow": "flow", "workshop": "cat", "api": "send",
+             "custom": "puzzle"}
+TOOLS = ("api", "custom")
 EXPLORE = ("flow", "workshop")
 LIVE_PAGES = ("progress", "flow", "workshop")
 
@@ -52,7 +58,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("COOPER QA - Universal Backend Testing and Quality Assurance Platform")
         self.setWindowIcon(QIcon(asset("icon.ico")))
         self.resize(1380, 900)
-        self.setMinimumSize(1100, 720)
+        self.setMinimumSize(1100, 760)
 
         # Session state: memory only, gone when the window closes.
         self.exec = ExecutionManager()
@@ -62,6 +68,9 @@ class MainWindow(QMainWindow):
         self.adapter = None
         self.assessment: Optional[Assessment] = None
         self.stats = {"executed": 0, "passed": 0, "failed": 0, "warnings": 0, "security": 0}
+        self.api_requests: list = []      # API Client collection (memory only)
+        self.api_env: dict = {}           # API Client variables (memory only)
+        self.custom_tests: list = []      # user-written test files (memory only)
         self.load_worker: Optional[ProjectLoadWorker] = None
         self.run_worker: Optional[AssessmentWorker] = None
 
@@ -79,6 +88,7 @@ class MainWindow(QMainWindow):
             "config": TestingConfigurationPage(self), "progress": TestingProgressPage(self),
             "results": ResultsDashboardPage(self), "report": ReportViewerPage(self),
             "flow": FlowGraphPage(self), "workshop": WorkshopPage(self),
+            "api": ApiClientPage(self), "custom": CustomTestsPage(self),
         }
         for key, _ in NAV:
             self.stack.addWidget(self.pages[key])
@@ -118,9 +128,11 @@ class MainWindow(QMainWindow):
         self.nav_group.setExclusive(True)
         self.nav_buttons: dict[str, QPushButton] = {}
         for number, (key, text) in enumerate(NAV):
+            if key == TOOLS[0]:
+                layout.addWidget(label("TOOLS", "navSection"))
             if key == EXPLORE[0]:
                 layout.addWidget(label("EXPLORE", "navSection"))
-            btn = QPushButton(text if key == "dashboard" or key in EXPLORE else f"{number}.  {text}")
+            btn = QPushButton(text if key == "dashboard" or key in EXPLORE + TOOLS else f"{number}.  {text}")
             btn.setObjectName("nav")
             btn.setCheckable(True)
             btn.setIcon(icons.icon(NAV_ICONS[key], "#d6d0bd", "#000000"))
@@ -305,6 +317,12 @@ class MainWindow(QMainWindow):
         self.project = self.adapter = None
         self.assessment = None
         self.stats = {k: 0 for k in self.stats}
+        self.api_requests.clear()
+        self.api_env.clear()
+        self.custom_tests.clear()
+        self.pages["api"].history.clear()
+        self.pages["api"].history_list.clear()
+        self.pages["api"].current = None
         self.pages["config"].clear_secrets()
         for key in LIVE_PAGES:
             self.pages[key].reset()

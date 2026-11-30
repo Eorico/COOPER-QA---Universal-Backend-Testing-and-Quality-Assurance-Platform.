@@ -9,8 +9,10 @@ import math
 import random
 
 from PyQt5.QtCore import QElapsedTimer, QPointF, QRectF, Qt, QTimer
-from PyQt5.QtGui import QBrush, QColor, QCursor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient
+from PyQt5.QtGui import QColor, QCursor, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient
 from PyQt5.QtWidgets import QSizePolicy, QWidget
+
+from ui import pixel
 
 # Design canvas; scaled uniformly to the widget.
 W, H = 220.0, 200.0
@@ -59,6 +61,7 @@ def soft_triangle(a: QPointF, tip: QPointF, b: QPointF, bulge: float = 0.22) -> 
 class _CooperArt:
     """Cooper's drawing code. Shared by the animated mascot and the static logo badge."""
     look = (0.0, 0.0)
+    whiskers = False   # too fine for pixel art; the face reads better without them
 
     def _tail(self, p: QPainter, m: dict) -> None:
         up = (QPointF(166, 154), QPointF(206, 154), QPointF(210, 112), QPointF(188, 86))
@@ -261,6 +264,8 @@ class _CooperArt:
                 curve = QPainterPath(QPointF(112, 106))
                 curve.quadTo(QPointF(112 + 3.5 * side, 106 + depth), QPointF(112 + 7 * side, 106 + depth * 0.4))
                 p.drawPath(curve)
+        if not self.whiskers:
+            return
         sway = m["whisker"]
         p.setPen(QPen(QColor(255, 248, 232, 230), 1.4, Qt.SolidLine, Qt.RoundCap))
         for side in (-1, 1):
@@ -273,10 +278,36 @@ class _CooperArt:
                 p.drawPath(whisker)
 
 
+PIXEL = 3              # screen pixels per art pixel in the sidebar
+LOOP = 8               # frames per animation loop
+FPS = {"idle": 7, "busy": 11, "happy": 10, "sad": 5}
+
+
+def mascot_pose(state: str, k: int, look: int = 0, blink: bool = False) -> dict:
+    """Motion values for frame ``k`` of a looping state (deterministic, so frames can be cached)."""
+    ph = 2 * math.pi * k / LOOP
+    breath = math.sin(ph)
+    m = dict(STILL)
+    m.update(breath=breath, bob=1.3 * breath, tilt=2 * math.sin(ph), whisker=1.5 * math.sin(ph),
+             tail=7 * math.sin(ph) + 3 * math.sin(2 * ph), look=(0.8 * look, 0.0))
+    if state == "busy":
+        m.update(tail=17 * math.sin(2 * ph), tilt=3 * math.sin(ph), look=(0.9 * math.sin(ph), 0.1), dilate=1.0,
+                 ear_l=4, ear_r=-4)
+    elif state == "happy":
+        m.update(cheer=True, tail=13 * math.sin(2 * ph), hop=-10 * abs(math.sin(ph)))
+    elif state == "sad":
+        m.update(sad=True, droop=1.0, open=0.6, tail=2 * math.sin(ph), bob=1.3 * breath + 3, ear_l=-26, ear_r=26)
+    if blink and state != "happy":
+        m["open"] = 0.1
+    return m
+
+
 class CatMascot(_CooperArt, QWidget):
+    """Cooper as pixel art: the vector drawing is rendered at 1/3 size, snapped to pixels and played as frames."""
+
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
-        self.setFixedHeight(190)
+        self.setFixedHeight(144)
         self.setMinimumWidth(190)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.setCursor(Qt.PointingHandCursor)
@@ -286,25 +317,21 @@ class CatMascot(_CooperArt, QWidget):
         self.clock.start()
         self.state = "idle"
         self.state_until = 0.0
-        self.last = 0.0
-        self.look = [0.0, 0.0]
-        self.next_blink, self.blink_start = 1.2, -10.0
-        self.next_twitch, self.twitch_start, self.twitch_side = 3.5, -10.0, 1
+        self.next_blink, self.blink_until = 1.5, 0.0
         self.hop_start = -10.0
         self.cheer_until = 0.0
         self.meow_text, self.meow_until = "", 0.0
+        self.frames: dict = {}
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._tick)
-        self.timer.start(25)
+        self.timer.start(60)
 
     # ------------------------------------------------------------------ public
     def set_state(self, state: str) -> None:
         """idle | busy | happy | sad. Happy lasts a few seconds, then Cooper settles back to idle."""
         self.state = state if state in ("idle", "busy", "happy", "sad") else "idle"
-        now = self._now()
         if self.state == "happy":
-            self.state_until = now + 3.5
-            self.hop_start = now
+            self.state_until = self._now() + 3.5
 
     # ------------------------------------------------------------------ timing
     def _now(self) -> float:
@@ -318,172 +345,118 @@ class CatMascot(_CooperArt, QWidget):
         if event.button() == Qt.LeftButton:
             now = self._now()
             self.meow_text = random.choice(MEOWS)
-            self.meow_until = now + 1.5
+            self.meow_until = now + 1.6
             self.hop_start = now
             self.cheer_until = now + 1.0
         super().mousePressEvent(event)
 
-    def _transform(self) -> tuple[float, float, float]:
-        s = min(self.width() / W, self.height() / H)
-        return s, (self.width() - W * s) / 2, self.height() - H * s
+    # ------------------------------------------------------------------ frames
+    def _art_size(self) -> tuple[int, int]:
+        return max(1, self.width() // PIXEL), max(1, self.height() // PIXEL)
 
-    def _update_motion(self, t: float) -> dict:
-        dt = max(0.0, min(0.1, t - self.last))
-        self.last = t
+    def _frame(self, state: str, k: int, look: int, blink: bool):
+        aw, ah = self._art_size()
+        key = (aw, ah, state, k, look, blink)
+        img = self.frames.get(key)
+        if img is None:
+            m = mascot_pose(state, k, look, blink)
+
+            def paint(p: QPainter) -> None:
+                s = min(aw / W, ah / H)
+                p.translate((aw - W * s) / 2, ah - H * s)
+                p.scale(s, s)
+                self._stage(p)
+                p.translate(0, m["hop"])
+                self._tail(p, m)
+                self._body(p, m)
+                self.look = m["look"]
+                self._head(p, m)
+
+            img = pixel.render(aw, ah, paint, levels=8, edge="#2b1608")
+            if len(self.frames) > 400:
+                self.frames.clear()
+            self.frames[key] = img
+        return img
+
+    def _look(self) -> int:
+        cursor = self.mapFromGlobal(QCursor.pos())
+        dx = cursor.x() - self.width() / 2
+        return -1 if dx < -60 else 1 if dx > 60 else 0
+
+    def paintEvent(self, _event) -> None:  # noqa: N802 - Qt naming
+        t = self._now()
         if self.state == "happy" and t > self.state_until:
             self.state = "idle"
-        state = self.state
-        busy, sad = state == "busy", state == "sad"
-        cheer = state == "happy" or t < self.cheer_until
-
+        state = "happy" if t < self.cheer_until else self.state
         if t > self.next_blink:
-            self.blink_start = t
-            self.next_blink = t + (0.28 if random.random() < 0.2 else random.uniform(2.2, 5.5))
-        bt = t - self.blink_start
-        openness = abs(bt - 0.08) / 0.08 if 0 <= bt < 0.16 else 1.0
-        if sad:
-            openness *= 0.6
-
-        if t > self.next_twitch and not sad:
-            self.twitch_start, self.twitch_side = t, random.choice((-1, 1))
-            self.next_twitch = t + random.uniform(4.0, 10.0)
-        tp = (t - self.twitch_start) / 0.35
-        twitch = 14 * math.sin(math.pi * tp) if 0 <= tp < 1 else 0.0
-
-        if busy:
-            target = (math.sin(t * 1.8) * 0.9, 0.1)
-        else:
-            s, ox, oy = self._transform()
-            cursor = self.mapFromGlobal(QCursor.pos())
-            px, py = (cursor.x() - ox) / s, (cursor.y() - oy) / s
-            target = (max(-1.0, min(1.0, (px - HEAD.x()) / 140)), max(-1.0, min(1.0, (py - HEAD.y()) / 140)))
-        k = min(1.0, dt * 7)
-        self.look[0] += (target[0] - self.look[0]) * k
-        self.look[1] += (target[1] - self.look[1]) * k
-
-        breath = math.sin(t * 2 * math.pi / 3.4)
-        if busy:
-            tail = 17 * math.sin(t * 5.2)
-        elif cheer:
-            tail = 13 * math.sin(t * 3.2)
-        elif sad:
-            tail = 2 * math.sin(t * 0.8)
-        else:
-            tail = 7 * math.sin(t * 1.3) + 3 * math.sin(t * 0.53)
-        hp = (t - self.hop_start) / 0.45
-        hop = -12 * math.sin(math.pi * hp) if 0 <= hp < 1 else 0.0
-        ears = 26 if sad else (-4 if busy else 0)
-        return {
-            "t": t, "breath": breath, "tail": tail, "droop": 1.0 if sad else 0.0, "hop": hop,
-            "bob": 1.3 * breath + (3 if sad else 0), "tilt": 3 * math.sin(t * 1.8) if busy else 2 * math.sin(t * 0.6),
-            "open": openness, "cheer": cheer, "sad": sad, "dilate": 1.0 if busy else 0.35,
-            "ear_l": -ears - (twitch if self.twitch_side < 0 else 0),
-            "ear_r": ears + (twitch if self.twitch_side > 0 else 0),
-            "whisker": 1.5 * math.sin(t * 1.7),
-        }
-
-    # ------------------------------------------------------------------ painting
-    def paintEvent(self, _event) -> None:  # noqa: N802 - Qt naming
-        m = self._update_motion(self._now())
+            self.blink_until = t + 0.14
+            self.next_blink = t + (0.35 if random.random() < 0.2 else random.uniform(2.2, 5.5))
+        k = int(t * FPS[state]) % LOOP
+        look = self._look() if state in ("idle", "sad") else 0
+        img = self._frame(state, k, look, t < self.blink_until)
         p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        s, ox, oy = self._transform()
-        p.translate(ox, oy)
-        p.scale(s, s)
-        self._stage(p)
-        p.save()
-        p.translate(0, m["hop"])
-        self._tail(p, m)
-        self._body(p, m)
-        self._head(p, m)
-        p.restore()
-        self._bubble(p, m["t"])
+        hp = (t - self.hop_start) / 0.45
+        hop = -round(4 * math.sin(math.pi * hp)) * PIXEL if 0 <= hp < 1 else 0
+        aw, ah = self._art_size()
+        pixel.blit(p, img, QRectF((self.width() - aw * PIXEL) / 2, self.height() - ah * PIXEL + hop, aw * PIXEL, ah * PIXEL))
+        self._bubble(p, t)
         p.end()
 
     def _stage(self, p: QPainter) -> None:
-        glow = QRadialGradient(QPointF(112, 118), 118)
-        glow.setColorAt(0, QColor(255, 201, 31, 70))
-        glow.setColorAt(1, QColor(255, 201, 31, 0))
-        p.fillRect(QRectF(0, 0, W, H), QBrush(glow))
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(0, 0, 0, 130))
-        p.drawEllipse(QPointF(112, 194), 90, 5)
-        side = QLinearGradient(0, 168, 0, 190)
-        side.setColorAt(0, QColor("#e9a800"))
-        side.setColorAt(1, QColor("#9c7000"))
-        p.setPen(QPen(QColor("#1a1200"), 2))
-        p.setBrush(side)
-        p.drawRoundedRect(QRectF(16, 166, 192, 24), 12, 12)
-        top = QLinearGradient(0, 155, 0, 185)
-        top.setColorAt(0, QColor("#fff3b0"))
-        top.setColorAt(0.5, QColor("#ffd23d"))
-        top.setColorAt(1, QColor("#f2b200"))
-        p.setBrush(top)
-        p.drawEllipse(QPointF(112, 168), 96, 15)
-        p.setPen(QPen(QColor(255, 255, 255, 140), 1.6, Qt.DashLine))
-        p.setBrush(Qt.NoBrush)
-        p.drawEllipse(QPointF(112, 168), 88, 11)
+        p.setBrush(QColor(0, 0, 0, 150))
+        p.drawRect(QRectF(22, 188, 180, 8))
+        p.setPen(QPen(QColor("#1a1200"), 4))
+        p.setBrush(QColor("#c98f00"))
+        p.drawRect(QRectF(16, 168, 192, 22))
+        p.setBrush(QColor("#ffc91f"))
+        p.drawRect(QRectF(16, 156, 192, 18))
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(120, 70, 0, 70))
-        p.drawEllipse(QPointF(112, 168), 74, 7)
+        p.setBrush(QColor("#fff1a8"))
+        p.drawRect(QRectF(24, 160, 176, 5))
 
     def _bubble(self, p: QPainter, t: float) -> None:
         if t >= self.meow_until:
             return
-        fade = min(1.0, (self.meow_until - t) / 0.3)
-        p.save()
-        p.setOpacity(fade)
-        box = QRectF(2, 2, 68, 28)
-        pointer = QPainterPath(QPointF(46, 28))
-        pointer.lineTo(QPointF(62, 44))
-        pointer.lineTo(QPointF(58, 28))
-        shape = QPainterPath()
-        shape.addRoundedRect(box, 11, 11)
-        shape = shape.united(pointer)
-        p.setPen(QPen(INK, 2))
-        p.setBrush(QColor("#ffffff"))
-        p.drawPath(shape)
-        font = QFont("Segoe UI")
-        font.setPointSizeF(10.5)
-        font.setBold(True)
-        p.setFont(font)
+        box = QRectF(4, 6, 84, 30)
+        pixel.panel(p, box, "#ffffff", "#000000", QColor(0, 0, 0, 120), step=3)
+        p.setRenderHint(QPainter.Antialiasing, False)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#000000"))
+        for i in range(4):
+            p.drawRect(QRectF(60 + i * 3, 36 + i * 3, 6 - i, 3))
+        p.setFont(pixel.font(15, bold=True))
         p.setPen(QColor("#111111"))
         p.drawText(box, Qt.AlignCenter, self.meow_text)
-        p.restore()
 
 
 STILL = {"t": 0.0, "breath": 0.0, "tail": 0.0, "droop": 0.0, "hop": 0.0, "bob": 0.0, "tilt": 0.0, "open": 1.0,
          "cheer": False, "sad": False, "dilate": 0.35, "ear_l": 0.0, "ear_r": 0.0, "whisker": 0.0}
 
 
-def paint_logo(p: QPainter, rect: QRectF, badge: bool = True) -> None:
-    """Cooper's face on a glossy yellow badge: the app logo, drawn from the same art as the mascot."""
+def paint_logo(p: QPainter, rect: QRectF, badge: bool = True, parts: str = "all") -> None:
+    """Cooper's face on a yellow badge: the app logo, drawn from the same art as the mascot.
+
+    ``parts`` is "all", "badge" (only the badge) or "cat" (only Cooper, clipped to the badge).
+    """
     p.save()
     p.setRenderHint(QPainter.Antialiasing)
     d = min(rect.width(), rect.height())
     c = rect.center()
     if badge:
-        r = d / 2 - max(1.0, d * 0.02)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(0, 0, 0, 90))
-        p.drawEllipse(c + QPointF(0, d * 0.02), r, r)
-        rim = QLinearGradient(0, c.y() - r, 0, c.y() + r)
-        rim.setColorAt(0, QColor("#3a3a3a"))
-        rim.setColorAt(1, QColor("#000000"))
-        p.setBrush(rim)
-        p.drawEllipse(c, r, r)
-        inner = r * 0.9
-        face = QRadialGradient(c + QPointF(0, -inner * 0.35), inner * 1.25)
-        face.setColorAt(0, QColor("#fff6c4"))
-        face.setColorAt(0.55, QColor("#ffd23d"))
-        face.setColorAt(1, QColor("#e9a800"))
-        p.setBrush(face)
-        p.drawEllipse(c, inner, inner)
-        gloss = QLinearGradient(0, c.y() - inner, 0, c.y())
-        gloss.setColorAt(0, QColor(255, 255, 255, 150))
-        gloss.setColorAt(1, QColor(255, 255, 255, 0))
-        p.setBrush(gloss)
-        p.drawEllipse(QRectF(c.x() - inner * 0.72, c.y() - inner * 0.94, inner * 1.44, inner * 0.9))
+        r = d / 2 - 0.5
+        inner = r * 0.84
+        if parts in ("all", "badge"):
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor("#000000"))
+            p.drawEllipse(c, r, r)
+            p.setBrush(QColor("#ffc91f"))
+            p.drawEllipse(c, inner, inner)
+            p.setBrush(QColor("#fff1a8"))
+            p.drawEllipse(QRectF(c.x() - inner * 0.6, c.y() - inner * 0.9, inner * 1.2, inner * 0.55))
+        if parts == "badge":
+            p.restore()
+            return
         clip = QPainterPath()
         clip.addEllipse(c, inner, inner)
         p.setClipPath(clip)
@@ -502,16 +475,23 @@ def paint_logo(p: QPainter, rect: QRectF, badge: bool = True) -> None:
     p.restore()
 
 
-def logo_pixmap(size: int, badge: bool = True):
-    """Logo as a QPixmap (needs a QApplication)."""
-    from PyQt5.QtGui import QPixmap
-    from PyQt5.QtWidgets import QApplication
-    app = QApplication.instance()
-    ratio = max(1.0, app.devicePixelRatio() if app else 1.0)
-    pm = QPixmap(int(size * ratio), int(size * ratio))
-    pm.fill(Qt.transparent)
-    p = QPainter(pm)
-    paint_logo(p, QRectF(0, 0, size * ratio, size * ratio), badge)
+def logo_image(art: int, badge: bool = True):
+    """Logo as pixel art: ``art`` x ``art`` pixels. Cooper gets his own dark outline so he reads on the badge."""
+    rect = QRectF(0, 0, art, art)
+    cat = pixel.render(art, art, lambda p: paint_logo(p, rect, badge, "cat"), levels=8, edge="#2b1608")
+    if not badge:
+        return cat
+    img = pixel.render(art, art, lambda p: paint_logo(p, rect, True, "badge"), levels=256)
+    p = QPainter(img)
+    p.drawImage(0, 0, cat)
     p.end()
+    return img
+
+
+def logo_pixmap(size: int, badge: bool = True, pixel_size: int = 2):
+    """Pixel logo enlarged with nearest-neighbour scaling to ``size`` logical pixels."""
+    ratio = max(1, round(pixel.device_ratio()))
+    art = max(8, size // pixel_size)
+    pm = pixel.upscale(logo_image(art, badge), pixel_size * ratio)
     pm.setDevicePixelRatio(ratio)
     return pm

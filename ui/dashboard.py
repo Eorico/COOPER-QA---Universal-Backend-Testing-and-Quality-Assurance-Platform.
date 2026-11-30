@@ -119,7 +119,7 @@ class DashboardPage(Page):
             if item.widget():
                 item.widget().deleteLater()
         for name, ok, message in rows:
-            line = label(f'<span style="color:{theme.GREEN if ok else theme.AMBER};">{"●"}</span>&nbsp; '
+            line = label(f'<span style="color:{theme.GREEN if ok else theme.AMBER};"><b>&#8226;</b></span>&nbsp; '
                          f'<b>{name}</b> &nbsp;<span style="color:{theme.MUTED};">{message}</span>', wrap=True)
             line.setTextFormat(Qt.RichText)
             self.env_layout.addWidget(line)

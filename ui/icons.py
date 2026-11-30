@@ -10,14 +10,16 @@ from __future__ import annotations
 import math
 from functools import lru_cache
 
-from PyQt5.QtCore import QPointF, QRectF, Qt
-from PyQt5.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap
-from PyQt5.QtWidgets import QApplication
+from PyQt5.QtCore import QPointF, QRectF, QSizeF, Qt
+from PyQt5.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
+
+from ui import pixel
 
 ENGINE_ICONS = {
     "layer_analysis": "layers", "vulnerability": "bug", "security": "shield", "unit_testing": "flask",
     "api_testing": "plug", "functional": "cog", "authentication": "key", "database": "database",
-    "penetration": "target", "performance": "gauge",
+    "penetration": "target", "performance": "gauge", "crud": "cycle", "workflow": "route", "consistency": "link",
+    "custom": "puzzle",
 }
 
 
@@ -136,15 +138,7 @@ def _pdf(p):
     p.save()
     p.setPen(Qt.NoPen)
     p.setBrush(color)
-    p.drawRoundedRect(QRectF(1, 12, 15.5, 8.5), 2, 2)
-    font = QFont("Segoe UI")
-    font.setPixelSize(6)
-    font.setBold(True)
-    text = QPainterPath()
-    text.addText(QPointF(2.3, 18.4), font, "PDF")
-    p.setCompositionMode(QPainter.CompositionMode_Clear)
-    p.setBrush(Qt.black)
-    p.drawPath(text)
+    p.drawRect(QRectF(1, 12, 13, 8))
     p.restore()
 
 
@@ -364,6 +358,69 @@ def _fit(p):
     p.drawRoundedRect(QRectF(8, 8, 8, 8), 1.5, 1.5)
 
 
+def _cycle(p):
+    for start in (30, 210):
+        path = QPainterPath()
+        path.arcMoveTo(QRectF(4, 4, 16, 16), start)
+        path.arcTo(QRectF(4, 4, 16, 16), start, 130)
+        p.drawPath(path)
+    p.drawPath(_P((17.5, 3.5), (19.2, 7.8), (14.8, 8.5)))
+    p.drawPath(_P((6.5, 20.5), (4.8, 16.2), (9.2, 15.5)))
+
+
+def _route(p):
+    p.drawRoundedRect(QRectF(2, 3, 6, 5), 1, 1)
+    p.drawRoundedRect(QRectF(16, 16, 6, 5), 1, 1)
+    p.drawPath(_P((8, 5.5), (15, 5.5), (15, 12), (9, 12), (9, 18.5), (16, 18.5)))
+
+
+def _link(p):
+    p.drawRoundedRect(QRectF(2, 8, 11, 8), 4, 4)
+    p.drawRoundedRect(QRectF(11, 8, 11, 8), 4, 4)
+
+
+def _puzzle(p):
+    path = _P((4, 8), (9, 8))
+    path.cubicTo(QPointF(8, 3), QPointF(14, 3), QPointF(13, 8))
+    for pt in ((19, 8), (19, 12)):
+        path.lineTo(QPointF(*pt))
+    path.cubicTo(QPointF(23, 11), QPointF(23, 17), QPointF(19, 16))
+    for pt in ((19, 21), (4, 21)):
+        path.lineTo(QPointF(*pt))
+    path.closeSubpath()
+    p.drawPath(path)
+
+
+def _send(p):
+    path = _P((3, 11), (21, 3), (14, 21), (11, 13))
+    path.closeSubpath()
+    p.drawPath(path)
+    p.drawLine(QPointF(11, 13), QPointF(21, 3))
+
+
+def _plus(p):
+    p.drawLine(QPointF(12, 4), QPointF(12, 20))
+    p.drawLine(QPointF(4, 12), QPointF(20, 12))
+
+
+def _save(p):
+    p.drawPath(_P((4, 4), (17, 4), (20, 7), (20, 20), (4, 20)))
+    p.drawLine(QPointF(4, 4), QPointF(4, 20))
+    p.drawRect(QRectF(8, 4, 8, 5))
+    p.drawRect(QRectF(7, 13, 10, 7))
+
+
+def _copy(p):
+    p.drawRect(QRectF(8, 8, 12, 13))
+    p.drawPath(_P((5, 16), (4, 16), (4, 3), (16, 3), (16, 5)))
+
+
+def _upload(p):
+    p.drawLine(QPointF(12, 15), QPointF(12, 3))
+    p.drawPath(_P((7, 8), (12, 3), (17, 8)))
+    p.drawPath(_P((4, 16), (4, 20), (20, 20), (20, 16)))
+
+
 DRAW = {
     "dashboard": _dashboard, "folder": _folder, "folder_open": _folder_open, "sliders": _sliders, "pulse": _pulse,
     "chart": _chart, "document": _document, "flow": _flow, "cat": _cat, "sun": _sun, "moon": _moon, "play": _play,
@@ -372,12 +429,13 @@ DRAW = {
     "check": _check, "x": _x, "alert": _alert, "info": _info, "git": _git, "archive": _archive,
     "layers": _layers, "bug": _bug, "shield": _shield, "flask": _flask, "plug": _plug, "cog": _cog, "key": _key,
     "database": _database, "target": _target, "gauge": _gauge, "eye": _eye, "refresh": _refresh,
-    "arrow_right": _arrow_right, "grid": _grid, "fit": _fit,
+    "arrow_right": _arrow_right, "grid": _grid, "fit": _fit, "cycle": _cycle, "route": _route, "link": _link,
+    "puzzle": _puzzle, "send": _send, "plus": _plus, "save": _save, "copy": _copy, "upload": _upload,
 }
 
 
-def paint(p: QPainter, name: str, rect: QRectF, color, width: float = 2.0) -> None:
-    """Draw icon ``name`` into ``rect`` with an existing painter (used by the custom-painted views)."""
+def draw_vector(p: QPainter, name: str, rect: QRectF, color, width: float = 2.0) -> None:
+    """Vector drawing of icon ``name`` (the source the pixel versions are rasterised from)."""
     draw = DRAW.get(name)
     if draw is None:
         return
@@ -385,24 +443,31 @@ def paint(p: QPainter, name: str, rect: QRectF, color, width: float = 2.0) -> No
     p.translate(rect.topLeft())
     s = min(rect.width(), rect.height()) / 24.0
     p.scale(s, s)
-    pen = QPen(QColor(color), width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
-    p.setPen(pen)
+    p.setPen(QPen(QColor(color), width, Qt.SolidLine, Qt.SquareCap, Qt.MiterJoin))
     p.setBrush(Qt.NoBrush)
     draw(p)
     p.restore()
 
 
+@lru_cache(maxsize=1024)
+def pixel_image(name: str, color: str, art: int):
+    """Icon as an ``art`` x ``art`` pixel image with hard edges."""
+    stroke = max(2.0, 1.25 * 24.0 / art)
+    return pixel.render(art, art, lambda p: draw_vector(p, name, QRectF(0, 0, art, art), color, stroke), levels=256)
+
+
+def paint(p: QPainter, name: str, rect: QRectF, color, width: float = 2.0, px: int = 2) -> None:
+    """Draw the pixel icon into ``rect`` (each art pixel ``px`` units wide) with an existing painter."""
+    art = max(6, int(round(min(rect.width(), rect.height()) / px)))
+    pixel.blit(p, pixel_image(name, QColor(color).name(), art), QRectF(rect.topLeft(), QSizeF(art * px, art * px)))
+
+
 @lru_cache(maxsize=512)
 def pixmap(name: str, color: str, size: int = 20, width: float = 2.0) -> QPixmap:
-    app = QApplication.instance()
-    ratio = app.devicePixelRatio() if app else 1.0
-    ratio = max(2.0, ratio)
-    pm = QPixmap(int(size * ratio), int(size * ratio))
-    pm.fill(Qt.transparent)
-    p = QPainter(pm)
-    p.setRenderHint(QPainter.Antialiasing)
-    paint(p, name, QRectF(0, 0, size * ratio, size * ratio), color, width)
-    p.end()
+    """Pixel icon of ``size`` logical pixels: drawn at half size and doubled with hard edges."""
+    ratio = max(1, round(pixel.device_ratio()))
+    art = max(6, size // 2)
+    pm = pixel.upscale(pixel_image(name, QColor(color).name(), art), 2 * ratio)
     pm.setDevicePixelRatio(ratio)
     return pm
 

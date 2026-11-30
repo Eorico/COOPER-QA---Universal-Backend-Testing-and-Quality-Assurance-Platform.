@@ -4,14 +4,15 @@ from __future__ import annotations
 from html import escape
 
 from PyQt5.QtCore import QRectF, QSize, Qt
-from PyQt5.QtGui import QColor, QFont, QPainter, QPen
+from PyQt5.QtGui import QColor, QPainter, QPen
 from PyQt5.QtWidgets import (QComboBox, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLineEdit, QPushButton,
                              QScrollArea, QSplitter, QStyle, QStyledItemDelegate, QTableWidget, QTabWidget,
                              QTextBrowser, QVBoxLayout, QWidget)
 
 from core.models import CATEGORIES, SEVERITY_ORDER, Severity, Status
+from core.diagnosis import as_html, diagnose
 from core.result_normalizer import grade
-from ui import icons, theme
+from ui import icons, pixel, theme
 from ui.widgets import (Donut, Meter, Page, ScoreRing, SeverityBars, banner, card, cell, chip, icon_label,
                         label, on_theme, paint_meter, pill_path, section_title, set_icon)
 
@@ -38,24 +39,20 @@ class PillDelegate(QStyledItemDelegate):
         option.text = ""
         option.widget.style().drawControl(QStyle.CE_ItemViewItem, option, p, option.widget)
         p.save()
-        p.setRenderHint(QPainter.Antialiasing)
         col = QColor(getattr(theme, tone, tone))
-        f = QFont(option.font)
-        f.setBold(True)
-        f.setPointSizeF(8.5)
-        p.setFont(f)
+        p.setFont(pixel.font(14, bold=True))
         w = p.fontMetrics().horizontalAdvance(text) + 28
-        r = QRectF(option.rect.left() + 6, option.rect.center().y() - 10, w, 20)
+        r = QRectF(option.rect.left() + 6, option.rect.center().y() - 11, w, 22)
         fill = QColor(col)
-        fill.setAlpha(46 if theme.is_dark() else 30)
-        p.setPen(QPen(col, 1.2))
+        fill.setAlpha(55 if theme.is_dark() else 36)
+        p.setPen(QPen(col, 2))
         p.setBrush(fill)
         p.drawPath(pill_path(r))
         p.setPen(Qt.NoPen)
         p.setBrush(col)
-        p.drawEllipse(QRectF(r.left() + 9, r.center().y() - 3, 6, 6))
+        p.drawRect(QRectF(r.left() + 7, r.center().y() - 3, 6, 6))
         p.setPen(col)
-        p.drawText(r.adjusted(19, 0, -4, 0), Qt.AlignVCenter | Qt.AlignLeft, text)
+        p.drawText(r.adjusted(18, 0, -4, 0), Qt.AlignVCenter | Qt.AlignLeft, text)
         p.restore()
 
     def sizeHint(self, option, index) -> QSize:
@@ -72,15 +69,12 @@ class MeterDelegate(QStyledItemDelegate):
         option.text = ""
         option.widget.style().drawControl(QStyle.CE_ItemViewItem, option, p, option.widget)
         p.save()
-        p.setRenderHint(QPainter.Antialiasing)
         r = option.rect.adjusted(8, 0, -8, 0)
-        f = QFont(option.font)
-        f.setBold(True)
-        p.setFont(f)
+        p.setFont(pixel.font(15, bold=True))
         p.setPen(QColor(theme.score_color(score)))
         p.drawText(QRectF(r.left(), r.top(), 30, r.height()), Qt.AlignVCenter | Qt.AlignLeft,
                    "–" if score is None else f"{score:.0f}")
-        paint_meter(p, QRectF(r.left() + 34, r.center().y() - 4, max(10, r.width() - 34), 8), score)
+        paint_meter(p, QRectF(r.left() + 34, r.center().y() - 7, max(10, r.width() - 34), 14), score)
         p.restore()
 
     def sizeHint(self, option, index) -> QSize:
@@ -126,19 +120,19 @@ class CategoryTile(QFrame):
         head.setSpacing(8)
         head.addWidget(icon_label(CATEGORY_ICONS.get(name, "cog"), "ACCENT", 18))
         title = label(name, "sectionTitle")
-        title.setStyleSheet("font-size: 10pt;")
+        title.setStyleSheet("font-size: 14pt;")
         head.addWidget(title, 1)
         self.grade = label("", "chip")
         head.addWidget(self.grade)
         lay.addLayout(head)
         row = QHBoxLayout()
         self.score = label("–", "statValue")
-        self.score.setStyleSheet("font-size: 18pt;")
+        self.score.setStyleSheet("font-size: 24pt;")
         row.addWidget(self.score)
         self.status = label("", "muted")
         row.addWidget(self.status, 1, Qt.AlignRight | Qt.AlignVCenter)
         lay.addLayout(row)
-        self.meter = Meter(9)
+        self.meter = Meter(14)
         lay.addWidget(self.meter)
         self._data = (Status.NOT_TESTED, None)
         on_theme(self, self._paint)
@@ -150,7 +144,7 @@ class CategoryTile(QFrame):
     def _paint(self) -> None:
         status, score = self._data
         self.score.setText("–" if score is None else f"{score:.0f}")
-        self.score.setStyleSheet(f"font-size: 18pt; color: {theme.score_color(score)};")
+        self.score.setStyleSheet(f"font-size: 24pt; color: {theme.score_color(score)};")
         self.status.setText(status.value)
         self.status.setStyleSheet(f"color: {theme.STATUS_COLOR[status]}; font-weight: 700;")
         self.grade.setText(f"Grade {grade(score)}")
@@ -209,7 +203,7 @@ class ResultsDashboardPage(Page):
         self.chips.setSpacing(6)
         mid.addLayout(self.chips)
         self.verdict = label("", wrap=True)
-        self.verdict.setStyleSheet("font-size: 11pt;")
+        self.verdict.setStyleSheet("font-size: 15pt;")
         mid.addWidget(self.verdict)
         buttons = QHBoxLayout()
         report_btn = QPushButton("Open report")
@@ -233,7 +227,7 @@ class ResultsDashboardPage(Page):
         for i, (key, caption) in enumerate((("findings", "Findings"), ("failed", "Failed checks"),
                                             ("passed", "Checks passed"), ("modules", "Modules scored"))):
             value = label("0", "statValue")
-            value.setStyleSheet("color: #ffc91f; font-size: 20pt;")
+            value.setStyleSheet("color: #ffc91f; font-size: 26pt;")
             stats.addWidget(value, (i // 2) * 2, i % 2)
             stats.addWidget(label(caption, "muted"), (i // 2) * 2 + 1, i % 2)
             self.hero_stats[key] = value
@@ -332,11 +326,22 @@ class ResultsDashboardPage(Page):
         filters.addStretch(1)
         filters.addWidget(self.check_count)
         layout.addLayout(filters)
+        split = QSplitter(Qt.Horizontal)
         self.checks = _table(["Result", "Module", "Check", "Detail", "Time"], 3)
         self.checks.setItemDelegateForColumn(0, PillDelegate(self.checks))
         self._fixed(self.checks, {1: 190, 2: 300})
-        layout.addWidget(self.checks, 1)
+        split.addWidget(self.checks)
+        diag_card, dl = card(margins=14)
+        dl.addLayout(section_title("Diagnosis", "search"))
+        self.diagnosis = QTextBrowser()
+        self.diagnosis.setPlaceholderText("Select a failed check to see the likely causes, the failed assertion and the endpoint.")
+        dl.addWidget(self.diagnosis, 1)
+        split.addWidget(diag_card)
+        split.setStretchFactor(0, 3)
+        split.setStretchFactor(1, 2)
+        layout.addWidget(split, 1)
         self.status_filter.currentIndexChanged.connect(lambda _: self._fill_checks())
+        self.checks.itemSelectionChanged.connect(self._show_diagnosis)
         self.tabs.addTab(host, "Passed and failed checks")
 
     def _build_measurements(self) -> None:
@@ -472,7 +477,7 @@ class ResultsDashboardPage(Page):
         r, f = self.shown[row]
         color = theme.SEVERITY_COLOR[f.severity]
         box = theme.TABLE_ALT
-        parts = [f"<p style='margin:0;'><span style='color:{color}; font-weight:bold; font-size:9pt;'>"
+        parts = [f"<p style='margin:0;'><span style='color:{color}; font-weight:bold; font-size:12pt;'>"
                  f"&#9679; {f.severity.value.upper()}</span> &nbsp;<span style='color:{theme.MUTED};'>{escape(r.name)}</span></p>",
                  f"<h2 style='margin-top:4px; margin-bottom:6px;'>{escape(f.title)}</h2>"]
         if f.location:
@@ -488,7 +493,7 @@ class ResultsDashboardPage(Page):
             parts.append(f"<p style='font-weight:bold; color:{theme.GREEN}; margin-bottom:2px;'>SUGGESTED FIX</p>"
                          f"<p style='margin-top:0;'>{escape(f.recommendation)}</p>")
         if f.rule:
-            parts.append(f"<p style='color:{theme.MUTED}; font-size:8.5pt;'>Rule: {escape(f.rule)}</p>")
+            parts.append(f"<p style='color:{theme.MUTED}; font-size:11pt;'>Rule: {escape(f.rule)}</p>")
         self.detail.setHtml("".join(parts))
 
     def _fill_checks(self) -> None:
@@ -501,6 +506,7 @@ class ResultsDashboardPage(Page):
                 if choice == "All results" or (choice == "Failed and warnings" and t.status in (Status.FAILED, Status.WARNING))
                 or t.status.value == choice]
         rows.sort(key=lambda rt: order.index(rt[1].status))
+        self.check_rows = rows
         self.checks.setRowCount(len(rows))
         for i, (r, t) in enumerate(rows):
             self.checks.setItem(i, 0, pill_item(t.status.value, STATUS_TONE[t.status]))
@@ -511,5 +517,24 @@ class ResultsDashboardPage(Page):
             time_item.setForeground(QColor(theme.MUTED))
             self.checks.setItem(i, 4, time_item)
         self.check_count.setText(f"{len(rows)} of {sum(len(r.tests) for r in a.results)} checks")
+        self.diagnosis.clear()
+        if rows:
+            self.checks.selectRow(0)
+            self._show_diagnosis()
+
+    def _show_diagnosis(self) -> None:
+        row = self.checks.currentRow()
+        rows = getattr(self, "check_rows", [])
+        if row < 0 or row >= len(rows):
+            return
+        r, t = rows[row]
+        head = f"<p style='color:{theme.MUTED};'>{escape(r.name)}</p><h3 style='margin-top:2px;'>{escape(t.name)}</h3>"
+        if t.status in (Status.PASSED, Status.NOT_TESTED):
+            note = ("This check passed." if t.status == Status.PASSED else
+                    "This check was not run: " + escape(t.detail or "see the module's limitations."))
+            self.diagnosis.setHtml(head + f"<p>{note}</p>")
+            return
+        d = diagnose(t.name, t.detail, t.context)
+        self.diagnosis.setHtml(head + f"<p><b>Detail</b><br>{escape(t.detail)}</p>" + as_html(d, theme.MUTED, theme.ACCENT))
 
 

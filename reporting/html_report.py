@@ -9,6 +9,7 @@ from html import escape
 
 from core.models import CATEGORIES, SEVERITY_ORDER, Assessment, Severity, Status
 from core.result_normalizer import grade
+from core.diagnosis import diagnose
 from reporting.json_report import GLOBAL_LIMITATIONS
 
 STATUS_COLOR = {Status.PASSED: "#1a7f4b", Status.FAILED: "#c62f3b", Status.WARNING: "#b26a00",
@@ -102,6 +103,19 @@ def render_html(a: Assessment, max_passed_tests: int = 60) -> str:
         _section(w, 5, "Failed checks")
         w(_table(["Module", "Check", "Detail"], [[escape(r.name), escape(t.name), escape(t.detail[:300])] for r, t in failed[:120]],
                  ["24%", "36%", "40%"]))
+        _section(w, 9, "Failure diagnosis")
+        w('<p style="color:#5c574b;">Likely causes and next steps for each failed check, worked out from the status '
+          'code, the failed assertion and the response.</p>')
+        rows = []
+        for r, t in failed[:40]:
+            d = diagnose(t.name, t.detail, t.context)
+            where = escape(d.endpoint or r.name)
+            assertion = escape(d.failed_assertion) + (f"<br>expected {escape(d.expected)}, got {escape(d.actual)}"
+                                                       if d.expected or d.actual else "")
+            rows.append([f"<b>{escape(t.name[-120:])}</b><br><span style='color:#5c574b;'>{where}</span>",
+                         f"<b>{escape(d.title)}</b><br>{assertion}",
+                         "<br>".join("&bull; " + escape(c) for c in d.causes[:2]) + "<br><i>Next:</i> " + escape((d.next_steps or [""])[0])])
+        w(_table(["Check and endpoint", "Diagnosis", "Possible causes"], rows, ["30%", "28%", "42%"]))
 
     _section(w, 6, "Module details")
     for r in a.results:
