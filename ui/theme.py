@@ -243,6 +243,7 @@ QTabBar::tab {{ background: {btn}; color: {c['BTN_TEXT']}; border: 2px solid {in
                padding: 7px 16px; margin-right: 4px; font-weight: 700; }}
 QTabBar::tab:hover {{ background: {btn_hover}; }}
 QTabBar::tab:selected {{ background: {YELLOW}; color: #000000; }}
+QTabWidget#compact QTabBar::tab {{ padding: 5px 10px; margin-right: 2px; }}
 
 QScrollArea {{ border: none; background: transparent; }}
 QScrollArea > QWidget > QWidget {{ background: transparent; }}

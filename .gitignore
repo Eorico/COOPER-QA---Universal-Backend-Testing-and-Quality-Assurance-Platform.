@@ -26,12 +26,9 @@ COOPER_QA_*.html
 COOPER_QA_*.json
 
 # Secrets and local settings
-.env
-.env.*
 !.env.example
 
 # Editors and tools
-.vscode/
 .idea/
 .claude/
 
@@ -39,3 +36,5 @@ COOPER_QA_*.json
 Thumbs.db
 Desktop.ini
 .DS_Store
+config.bat
+node_modules

@@ -127,12 +127,12 @@ class MainWindow(QMainWindow):
         self.nav_group = QButtonGroup(self)
         self.nav_group.setExclusive(True)
         self.nav_buttons: dict[str, QPushButton] = {}
-        for number, (key, text) in enumerate(NAV):
+        for key, text in NAV:
             if key == TOOLS[0]:
                 layout.addWidget(label("TOOLS", "navSection"))
             if key == EXPLORE[0]:
                 layout.addWidget(label("EXPLORE", "navSection"))
-            btn = QPushButton(text if key == "dashboard" or key in EXPLORE + TOOLS else f"{number}.  {text}")
+            btn = QPushButton(text)
             btn.setObjectName("nav")
             btn.setCheckable(True)
             btn.setIcon(icons.icon(NAV_ICONS[key], "#d6d0bd", "#000000"))

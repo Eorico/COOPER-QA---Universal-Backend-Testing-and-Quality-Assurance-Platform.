@@ -25,7 +25,7 @@ from PyQt5.QtWidgets import (QApplication, QCheckBox, QComboBox, QDoubleSpinBox,
 
 from core import http_client as hc
 from core.diagnosis import as_html, diagnose
-from ui import pixel, theme
+from ui import icons, pixel, theme
 from ui.widgets import Page, card, chip, label, on_theme, set_icon
 
 METHOD_COLORS = {"GET": "GREEN", "POST": "AMBER", "PUT": "ACCENT", "PATCH": "VIOLET", "DELETE": "RED",
@@ -287,7 +287,7 @@ class ApiClientPage(Page):
         split.setStretchFactor(1, 1)
         split.setSizes([300, 900])
         self.body.addWidget(split, 1)
-        on_theme(self, lambda: (self._recolor(), self._fill_collection(), self._fill_tree()))
+        on_theme(self, lambda: (self._recolor(), self._fill_collection(), self._fill_tree(), self._side_icons()))
         if not self.requests:
             self.requests.append(hc.ApiRequest(name="Health check", url="{{base_url}}/",
                                                assertions=[hc.Assertion("status_lt", "", "400")]))
@@ -299,14 +299,21 @@ class ApiClientPage(Page):
         box, bl = card(margins=10, spacing=8)
         box.setMinimumWidth(270)
         box.setMaximumWidth(380)
-        self.side_tabs = QTabWidget()
+        self.side_tabs = QComboBox()       # dropdown that picks the panel below it
+        self.side_tabs.setToolTip("Choose what the side panel shows")
+        self.side_stack = QStackedWidget()
+        self.side_tabs.currentIndexChanged.connect(self.side_stack.setCurrentIndex)
+        bl.addWidget(self.side_tabs)
         # collection
         coll = QWidget()
         cl = QVBoxLayout(coll)
         cl.setContentsMargins(0, 8, 0, 0)
         self.collection = QListWidget()
+        self.collection.setTextElideMode(Qt.ElideRight)
+        self.collection.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.collection.currentRowChanged.connect(self._select)
         cl.addWidget(self.collection, 1)
+        cl.addWidget(label("* = included in the next assessment", "muted"))
         row = QHBoxLayout()
         for text, icon_name, slot, tip in (("", "plus", self._new, "New request"), ("", "copy", self._duplicate, "Duplicate"),
                                            ("", "trash", self._delete, "Delete request"),
@@ -323,7 +330,7 @@ class ApiClientPage(Page):
         self.run_all.setToolTip("Send every request in order, sharing variables, and check all tests")
         self.run_all.clicked.connect(self._run_collection)
         cl.addWidget(self.run_all)
-        self.side_tabs.addTab(coll, "Requests")
+        self._side_page(coll, "Requests (collection)", "document")
         # discovered endpoints
         disc = QWidget()
         dl = QVBoxLayout(disc)
@@ -338,16 +345,18 @@ class ApiClientPage(Page):
         self.spec_btn.setToolTip("Read the OpenAPI/Swagger description from {{base_url}} and add every operation")
         self.spec_btn.clicked.connect(self._load_spec)
         dl.addWidget(self.spec_btn)
-        self.side_tabs.addTab(disc, "Discover")
+        self._side_page(disc, "Discover endpoints", "search")
         # history
         hist = QWidget()
         hl = QVBoxLayout(hist)
         hl.setContentsMargins(0, 8, 0, 0)
         self.history_list = QListWidget()
+        self.history_list.setTextElideMode(Qt.ElideMiddle)
+        self.history_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.history_list.itemDoubleClicked.connect(self._from_history)
         hl.addWidget(label("This session only. Double-click to open.", "muted", wrap=True))
         hl.addWidget(self.history_list, 1)
-        self.side_tabs.addTab(hist, "History")
+        self._side_page(hist, "History (this session)", "refresh")
         # variables
         var = QWidget()
         vl = QVBoxLayout(var)
@@ -367,9 +376,18 @@ class ApiClientPage(Page):
         trow.addWidget(self.timeout)
         trow.addStretch(1)
         vl.addLayout(trow)
-        self.side_tabs.addTab(var, "Vars")
-        bl.addWidget(self.side_tabs, 1)
+        self._side_page(var, "Variables and settings", "sliders")
+        bl.addWidget(self.side_stack, 1)
         return box
+
+    def _side_page(self, widget: QWidget, title: str, icon_name: str) -> None:
+        widget.layout().setContentsMargins(0, 4, 0, 0)
+        self.side_stack.addWidget(widget)
+        self.side_tabs.addItem(icons.icon(icon_name, theme.BTN_TEXT, size=16), title, icon_name)
+
+    def _side_icons(self) -> None:
+        for i in range(self.side_tabs.count()):
+            self.side_tabs.setItemIcon(i, icons.icon(self.side_tabs.itemData(i), theme.BTN_TEXT, size=16))
 
     # ------------------------------------------------------------------ request editor
     def _editor(self) -> QWidget:
@@ -386,7 +404,7 @@ class ApiClientPage(Page):
         bar.setSpacing(6)
         self.method = QComboBox()
         self.method.addItems(hc.METHODS)
-        self.method.setMinimumWidth(110)
+        self.method.setFixedWidth(96)
         self.method.currentTextChanged.connect(self._recolor)
         self.url = QLineEdit()
         self.url.setPlaceholderText("{{base_url}}/api/items")
@@ -395,7 +413,8 @@ class ApiClientPage(Page):
         self.send_btn.setObjectName("primary")
         set_icon(self.send_btn, "send")
         self.send_btn.clicked.connect(self._send)
-        save = set_icon(QPushButton("Save"), "save")
+        save = set_icon(QPushButton(), "save")
+        save.setToolTip("Save the request in this session's collection")
         save.clicked.connect(self._save)
         bar.addWidget(self.method)
         bar.addWidget(self.url, 1)
@@ -403,6 +422,8 @@ class ApiClientPage(Page):
         bar.addWidget(save)
         el.addLayout(bar)
         self.tabs = QTabWidget()
+        self.tabs.setObjectName("compact")
+        self.tabs.setUsesScrollButtons(False)
         self.params = KVTable("Query parameter", "Value")
         self.headers = KVTable("Header", "Value")
         self.tabs.addTab(self.params, "Params")
@@ -496,12 +517,15 @@ class ApiClientPage(Page):
         self.size = chip("")
         for w in (self.status, self.time, self.size):
             head.addWidget(w)
+        self.size.hide()
         head.addStretch(1)
         copy = set_icon(QPushButton("Copy as cURL"), "copy")
         copy.clicked.connect(self._copy_curl)
         head.addWidget(copy)
         rl.addLayout(head)
         self.rtabs = QTabWidget()
+        self.rtabs.setObjectName("compact")
+        self.rtabs.setUsesScrollButtons(False)
         self.resp_body = QPlainTextEdit()
         self.resp_body.setReadOnly(True)
         self.resp_body.setFont(pixel.font(14, mono=True))
@@ -555,7 +579,9 @@ class ApiClientPage(Page):
         row = self.collection.currentRow()
         self.collection.clear()
         for r in self.requests:
-            item = QListWidgetItem(f"{r.method:<7}{r.name}" + ("   [in assessment]" if r.include_in_assessment else ""))
+            item = QListWidgetItem(("* " if r.include_in_assessment else "  ") + f"{r.method:<7}{r.name}")
+            item.setToolTip(f"{r.method} {r.url}" + (" (included in the next assessment)"
+                                                     if r.include_in_assessment else ""))
             item.setForeground(QColor(method_color(r.method)))
             self.collection.addItem(item)
         if 0 <= row < self.collection.count():
@@ -815,7 +841,7 @@ class ApiClientPage(Page):
             self.status.setText("Error")
             self.status.setStyleSheet(f"color: {theme.RED};")
             self.time.setText(f"{resp.elapsed_ms:.0f} ms")
-            self.size.setText("")
+            self.size.hide()
             self.resp_body.setPlainText(resp.error)
         else:
             col = theme.GREEN if resp.status < 300 else theme.AMBER if resp.status < 400 else theme.RED
@@ -823,17 +849,16 @@ class ApiClientPage(Page):
             self.status.setStyleSheet(f"color: {col}; font-weight: 700;")
             self.time.setText(f"{resp.elapsed_ms:.0f} ms")
             self.size.setText(f"{resp.size:,} B" if resp.size < 10240 else f"{resp.size / 1024:.1f} KB")
+            self.size.show()
             self.resp_body.setPlainText(hc.pretty(resp)[:500_000])
         self.resp_headers.setRowCount(len(resp.headers))
         for i, (k, v) in enumerate(resp.headers):
             self.resp_headers.setItem(i, 0, QTableWidgetItem(k))
             self.resp_headers.setItem(i, 1, QTableWidgetItem(v))
         passed = sum(1 for r in results if r.passed)
-        rows = "".join(f"<tr><td style='color:{theme.GREEN if r.passed else theme.RED}; font-weight:bold;'>"
-                       f"{'PASS' if r.passed else 'FAIL'}</td><td>{escape(r.message)}</td><td>{escape(r.actual)}</td></tr>"
-                       for r in results)
-        html = (f"<p><b>{passed} of {len(results)} tests passed</b></p><table cellpadding='4' width='100%'>"
-                f"<tr><th align='left'></th><th align='left'>Test</th><th align='left'>Actual</th></tr>{rows}</table>"
+        rows = "".join(f"<p style='margin:0 0 6px 0;'>{self._badge(r.passed)} {escape(r.message)}"
+                       f"<br><span style='color:{theme.MUTED};'>actual: {escape(r.actual)}</span></p>" for r in results)
+        html = (f"<p><b>{passed} of {len(results)} tests passed</b></p>{rows}"
                 if results else "<p>No tests on this request. Add some on the Tests tab.</p>")
         if extracted:
             html += "<p><b>Variables set:</b> " + ", ".join(f"{escape(k)} = {escape(v[:60])}" for k, v in extracted.items()) + "</p>"
@@ -853,6 +878,11 @@ class ApiClientPage(Page):
             self.resp_diag.setHtml("<p>Nothing to diagnose: the request succeeded and every test passed.</p>")
             self.rtabs.setCurrentIndex(0)
 
+    @staticmethod
+    def _badge(good: bool) -> str:
+        return (f"<span style='color:{theme.GREEN if good else theme.RED}; font-weight:bold;'>"
+                f"{'PASS' if good else 'FAIL'}</span>")
+
     def _show_run_summary(self) -> None:
         total = len(self.runner_results)
         ok = sum(1 for _, resp, results in self.runner_results
@@ -860,14 +890,13 @@ class ApiClientPage(Page):
         rows = []
         for req, resp, results in self.runner_results:
             good = not resp.error and all(r.passed for r in results) and (results or resp.status < 400)
-            col = theme.GREEN if good else theme.RED
-            fails = "; ".join(f"{r.message} (actual {r.actual})" for r in results if not r.passed)
-            rows.append(f"<tr><td style='color:{col}; font-weight:bold;'>{'PASS' if good else 'FAIL'}</td>"
-                        f"<td>{escape(req.method)} {escape(req.name)}</td><td>{resp.status or escape(resp.error[:60])}</td>"
-                        f"<td>{resp.elapsed_ms:.0f} ms</td><td>{escape(fails)}</td></tr>")
-        self.resp_tests.setHtml(f"<h3>Collection run: {ok} of {total} requests passed</h3><table cellpadding='4' width='100%'>"
-                                "<tr><th align='left'></th><th align='left'>Request</th><th align='left'>Status</th>"
-                                "<th align='left'>Time</th><th align='left'>Failed tests</th></tr>" + "".join(rows) + "</table>")
+            fails = "".join(f"<br><span style='color:{theme.RED};'>&nbsp;&nbsp;failed: {escape(r.message)} "
+                            f"(actual {escape(r.actual)})</span>" for r in results if not r.passed)
+            outcome = escape(resp.error[:80]) if resp.error else f"HTTP {resp.status}"
+            rows.append(f"<p style='margin:0 0 6px 0;'>{self._badge(good)} <b>{escape(req.method)}</b> {escape(req.name)}"
+                        f"<br><span style='color:{theme.MUTED};'>&nbsp;&nbsp;{outcome} &middot; {resp.elapsed_ms:.0f} ms</span>"
+                        f"{fails}</p>")
+        self.resp_tests.setHtml(f"<h3>Collection run: {ok} of {total} requests passed</h3>" + "".join(rows))
         self.rtabs.setCurrentIndex(2)
         first_bad = next(((req, resp, res) for req, resp, res in self.runner_results
                           if resp.error or any(not r.passed for r in res) or (not res and resp.status >= 400)), None)
@@ -882,7 +911,7 @@ class ApiClientPage(Page):
         self.status.setText(f"{ok}/{total} passed")
         self.status.setStyleSheet(f"color: {theme.GREEN if ok == total else theme.RED}; font-weight: 700;")
         self.time.setText(f"{sum(r[1].elapsed_ms for r in self.runner_results):.0f} ms total")
-        self.size.setText("")
+        self.size.hide()
 
     def included(self) -> list[hc.ApiRequest]:
         if self.current is not None:
